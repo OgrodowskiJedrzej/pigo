@@ -38,15 +38,19 @@ func main() {
 	toolDefinitions := []llm.Tool{
 		tools.ReadFileDefinition(),
 		tools.BashDefinition(),
+		tools.EditDefinition(),
+		tools.WriteFileDefinition(),
 	}
 
 	handlers := map[string]llm.ToolHandler{
-		"read_file": tools.ReadFile,
-		"bash":      tools.Bash,
+		"read_file":  tools.ReadFile,
+		"bash":       tools.Bash,
+		"edit":       tools.Edit,
+		"write_file": tools.WriteFile,
 	}
 
 	request := llm.CreateCompletionsRequest(server.Model, toolDefinitions)
-	runChat(modelName, func(prompt string, emit func(llm.ToolEvent)) (string, error) {
+	runChat(modelName, func(prompt string, emit func(llm.AgentEvent)) (string, error) {
 		request.Messages = append(request.Messages, llm.Message{
 			Role:    "user",
 			Content: prompt,

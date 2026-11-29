@@ -27,10 +27,10 @@ func initialSelectionModel(defaultModel string) model {
 	return m
 }
 
-func runChat(modelName string, send func(string, func(llm.ToolEvent)) (string, error)) {
+func runChat(modelName string, send func(string, func(llm.AgentEvent)) (string, error)) {
 	var program *tea.Program
 	m := initialModel(func(prompt string) (string, error) {
-		return send(prompt, func(event llm.ToolEvent) {
+		return send(prompt, func(event llm.AgentEvent) {
 			program.Send(event)
 		})
 	})
@@ -43,27 +43,27 @@ func runChat(modelName string, send func(string, func(llm.ToolEvent)) (string, e
 }
 
 type model struct {
-	modelName string
-	selecting bool
-	send      func(string) (string, error)
-	messages  []string
-	input     []rune
-	cursor    int
-	width     int
-	height    int
-	scroll    int
-	waiting   bool
-	err       error
+	modelName        string
+	selecting        bool
+	send             func(string) (string, error)
+	messages         []string
+	streamingMessage int
+	input            []rune
+	cursor           int
+	width            int
+	height           int
+	scroll           int
+	waiting          bool
+	err              error
 }
 
 type completionMsg struct {
-	content string
-	prompt  string
-	err     error
+	prompt string
+	err    error
 }
 
 func initialModel(send func(string) (string, error)) model {
-	return model{send: send, width: 80, height: 24}
+	return model{send: send, width: 80, height: 24, streamingMessage: -1}
 }
 
 func (m model) Init() tea.Cmd {
@@ -77,8 +77,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = max(5, msg.Height)
 		m.scroll = 0
 
-	case llm.ToolEvent:
+	case llm.AgentEvent:
 		switch msg.Type {
+		case "message_start":
+			m.streamingMessage = -1
+		case "text_delta":
+			if m.streamingMessage < 0 {
+				m.streamingMessage = len(m.messages)
+				m.messages = append(m.messages, "Model:\n")
+			}
+			m.messages[m.streamingMessage] += msg.Delta
 		case "tool_execution_start":
 			m.messages = append(m.messages, fmt.Sprintf("→ %s %s", msg.Name, msg.Arguments))
 		case "tool_execution_end":
@@ -91,12 +99,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case completionMsg:
 		m.waiting = false
+		m.streamingMessage = -1
 		m.err = msg.err
 		if msg.err != nil {
 			m.input = []rune(msg.prompt)
 			m.cursor = len(m.input)
-		} else {
-			m.messages = append(m.messages, "Model:\n"+msg.content)
 		}
 		m.scroll = 0
 
@@ -140,8 +147,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.waiting = true
 			send := m.send
 			return m, func() tea.Msg {
-				content, err := send(prompt)
-				return completionMsg{content: content, prompt: prompt, err: err}
+				_, err := send(prompt)
+				return completionMsg{prompt: prompt, err: err}
 			}
 		case "backspace":
 			if m.cursor > 0 {

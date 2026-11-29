@@ -9,8 +9,9 @@ import (
 
 type ToolHandler func(context.Context, json.RawMessage) (string, error)
 
-type ToolEvent struct {
+type AgentEvent struct {
 	Type       string
+	Delta      string
 	ToolCallID string
 	Name       string
 	Arguments  string
@@ -19,13 +20,23 @@ type ToolEvent struct {
 	Duration   time.Duration
 }
 
-func Run(ctx context.Context, request *Request, client *Client, handlers map[string]ToolHandler, emit func(ToolEvent)) (string, error) {
+func Run(ctx context.Context, request *Request, client *Client, handlers map[string]ToolHandler, emit func(AgentEvent)) (string, error) {
 	for range 16 {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
 
-		message, err := client.Send(*request)
+		if emit != nil {
+			emit(AgentEvent{Type: "message_start"})
+		}
+		message, err := client.Send(
+			ctx,
+			*request,
+			func(delta string) {
+				if emit != nil {
+					emit(AgentEvent{Type: "text_delta", Delta: delta})
+				}
+			})
 		if err != nil {
 			return "", err
 		}
@@ -39,7 +50,7 @@ func Run(ctx context.Context, request *Request, client *Client, handlers map[str
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			event := ToolEvent{
+			event := AgentEvent{
 				Type:       "tool_execution_start",
 				ToolCallID: call.ID,
 				Name:       call.Function.Name,

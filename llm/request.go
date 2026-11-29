@@ -12,6 +12,7 @@ Tool use:
 - Only call tools declared in this request. Use the tool-calling mechanism; do not print tool-call JSON as an answer.
 - Use bash to list directories, locate files, search file contents, and execute commands. Commands are non-interactive; do not start background jobs.
 - Use read_file to read a text file once its path is known.
+- Use edit for targeted changes to an existing file. Read the file first, then provide path and edits containing oldText and newText. Each oldText must match exactly once in the original file, including whitespace and line endings. Batch non-overlapping changes to one file in a single call; use an empty newText to delete text. If a match fails, read the file again before retrying.
 - If write_file is available, use it to create or overwrite a text file with path and the complete content. Its parent directory must exist. Read an existing file before overwriting it unless its complete contents are already available.
 
 Finding and reading files:
@@ -37,7 +38,7 @@ Grounding and scope:
 			},
 		},
 		Tools:       tools,
-		Stream:      false,
+		Stream:      true,
 		MaxTokens:   2048,
 		Temperature: 0.6,
 		TopP:        0.95,
