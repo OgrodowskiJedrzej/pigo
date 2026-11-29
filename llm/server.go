@@ -6,6 +6,13 @@ import (
 	"strconv"
 )
 
+type Server struct {
+	Model string
+	Port  int
+
+	cmd *exec.Cmd
+}
+
 func (s *Server) Start(ctx context.Context) error {
 	s.cmd = exec.CommandContext(
 		ctx,

@@ -1,13 +1,5 @@
 package llm
 
-import (
-	"context"
-	"encoding/json"
-	"net/http"
-	"os/exec"
-	"time"
-)
-
 type Request struct {
 	Model       string    `json:"model"` // here maybe list of literals?
 	Messages    []Message `json:"messages"`
@@ -30,18 +22,6 @@ type Options struct {
 	// place for chat api options
 }
 
-type Client struct {
-	http    *http.Client
-	address string
-}
-
-type Server struct {
-	Model string
-	Port  int
-
-	cmd *exec.Cmd
-}
-
 type Tool struct {
 	Type     string   `json:"type"`
 	Function Function `json:"function"`
@@ -53,8 +33,6 @@ type Function struct {
 	Parameters  map[string]any `json:"parameters"`
 }
 
-type ToolHandler func(context.Context, json.RawMessage) (string, error)
-
 type ToolCall struct {
 	ID       string       `json:"id"`
 	Type     string       `json:"type"`
@@ -64,14 +42,4 @@ type ToolCall struct {
 type FunctionCall struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
-}
-
-type ToolEvent struct {
-	Type       string
-	ToolCallID string
-	Name       string
-	Arguments  string
-	Output     string
-	IsError    bool
-	Duration   time.Duration
 }

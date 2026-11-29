@@ -8,6 +8,11 @@ import (
 	"time"
 )
 
+type Client struct {
+	http    *http.Client
+	address string
+}
+
 func NewClient(model, address string) *Client {
 	return &Client{
 		http:    &http.Client{Timeout: 2 * time.Minute},

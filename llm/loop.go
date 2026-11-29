@@ -7,6 +7,18 @@ import (
 	"time"
 )
 
+type ToolHandler func(context.Context, json.RawMessage) (string, error)
+
+type ToolEvent struct {
+	Type       string
+	ToolCallID string
+	Name       string
+	Arguments  string
+	Output     string
+	IsError    bool
+	Duration   time.Duration
+}
+
 func Run(ctx context.Context, request *Request, client *Client, handlers map[string]ToolHandler, emit func(ToolEvent)) (string, error) {
 	for range 16 {
 		if err := ctx.Err(); err != nil {
