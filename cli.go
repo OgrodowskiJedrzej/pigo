@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/pigo/llm"
@@ -54,12 +55,40 @@ type model struct {
 	height           int
 	scroll           int
 	waiting          bool
+	activity         string
+	spinnerFrame     int
+	spinnerID        int
 	err              error
 }
 
 type completionMsg struct {
 	prompt string
 	err    error
+}
+
+var spinnerFrames = []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+
+type spinnerTickMsg int
+
+func spinnerTick(id int) tea.Cmd {
+	return tea.Tick(80*time.Millisecond, func(time.Time) tea.Msg {
+		return spinnerTickMsg(id)
+	})
+}
+
+func toolLabels(name string) (string, string) {
+	switch name {
+	case "read_file":
+		return "Reading file…", "File read"
+	case "write_file":
+		return "Writing file…", "File written"
+	case "edit":
+		return "Editing file…", "File edited"
+	case "bash":
+		return "Running bash…", "Bash completed"
+	default:
+		return "Using " + name + "…", name + " completed"
+	}
 }
 
 func initialModel(send func(string) (string, error)) model {
@@ -72,6 +101,12 @@ func (m model) Init() tea.Cmd {
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case spinnerTickMsg:
+		if m.waiting && int(msg) == m.spinnerID {
+			m.spinnerFrame = (m.spinnerFrame + 1) % len(spinnerFrames)
+			return m, spinnerTick(m.spinnerID)
+		}
+
 	case tea.WindowSizeMsg:
 		m.width = max(4, msg.Width)
 		m.height = max(5, msg.Height)
@@ -81,24 +116,29 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.Type {
 		case "message_start":
 			m.streamingMessage = -1
+			m.activity = "Thinking…"
 		case "text_delta":
+			m.activity = "Generating response…"
 			if m.streamingMessage < 0 {
 				m.streamingMessage = len(m.messages)
 				m.messages = append(m.messages, "Model:\n")
 			}
 			m.messages[m.streamingMessage] += msg.Delta
 		case "tool_execution_start":
-			m.messages = append(m.messages, fmt.Sprintf("→ %s %s", msg.Name, msg.Arguments))
+			m.activity, _ = toolLabels(msg.Name)
 		case "tool_execution_end":
+			_, label := toolLabels(msg.Name)
 			if msg.IsError {
 				m.messages = append(m.messages, fmt.Sprintf("✗ %s · %s", msg.Name, msg.Output))
 			} else {
-				m.messages = append(m.messages, fmt.Sprintf("✓ %s · %.1f ms", msg.Name, msg.Duration.Seconds()*1000))
+				m.messages = append(m.messages, fmt.Sprintf("✓ %s · %.1f ms", label, msg.Duration.Seconds()*1000))
 			}
+			m.activity = "Thinking…"
 		}
 
 	case completionMsg:
 		m.waiting = false
+		m.activity = ""
 		m.streamingMessage = -1
 		m.err = msg.err
 		if msg.err != nil {
@@ -145,11 +185,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scroll = 0
 			m.err = nil
 			m.waiting = true
+			m.activity = "Thinking…"
+			m.spinnerFrame = 0
+			m.spinnerID++
 			send := m.send
-			return m, func() tea.Msg {
+			return m, tea.Batch(spinnerTick(m.spinnerID), func() tea.Msg {
 				_, err := send(prompt)
 				return completionMsg{prompt: prompt, err: err}
-			}
+			})
 		case "backspace":
 			if m.cursor > 0 {
 				m.input = append(m.input[:m.cursor-1], m.input[m.cursor:]...)
@@ -195,7 +238,7 @@ func (m model) View() tea.View {
 	if m.selecting {
 		status = "Edytuj nazwę · Enter: zatwierdź · Esc: wyjdź"
 	} else if m.waiting {
-		status = "Myślę…"
+		status = fmt.Sprintf("%c %s", spinnerFrames[m.spinnerFrame], m.activity)
 	} else if m.err != nil {
 		status = fmt.Sprintf("Błąd: %v", m.err)
 	}
