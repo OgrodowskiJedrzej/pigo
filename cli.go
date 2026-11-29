@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/pigo/llm"
 )
 
 func selectModel(defaultModel string) (string, error) {
@@ -26,10 +27,16 @@ func initialSelectionModel(defaultModel string) model {
 	return m
 }
 
-func runChat(modelName string, send func(string) (string, error)) {
-	m := initialModel(send)
+func runChat(modelName string, send func(string, func(llm.ToolEvent)) (string, error)) {
+	var program *tea.Program
+	m := initialModel(func(prompt string) (string, error) {
+		return send(prompt, func(event llm.ToolEvent) {
+			program.Send(event)
+		})
+	})
 	m.modelName = modelName
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	program = tea.NewProgram(m)
+	if _, err := program.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -69,6 +76,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = max(4, msg.Width)
 		m.height = max(5, msg.Height)
 		m.scroll = 0
+
+	case llm.ToolEvent:
+		switch msg.Type {
+		case "tool_execution_start":
+			m.messages = append(m.messages, fmt.Sprintf("→ %s %s", msg.Name, msg.Arguments))
+		case "tool_execution_end":
+			if msg.IsError {
+				m.messages = append(m.messages, fmt.Sprintf("✗ %s · %s", msg.Name, msg.Output))
+			} else {
+				m.messages = append(m.messages, fmt.Sprintf("✓ %s · %.1f ms", msg.Name, msg.Duration.Seconds()*1000))
+			}
+		}
 
 	case completionMsg:
 		m.waiting = false

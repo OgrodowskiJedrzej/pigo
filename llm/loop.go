@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
-func Run(ctx context.Context, request *Request, client *Client, handlers map[string]ToolHandler) (string, error) {
+func Run(ctx context.Context, request *Request, client *Client, handlers map[string]ToolHandler, emit func(ToolEvent)) (string, error) {
 	for range 16 {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -26,11 +27,22 @@ func Run(ctx context.Context, request *Request, client *Client, handlers map[str
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
+			event := ToolEvent{
+				Type:       "tool_execution_start",
+				ToolCallID: call.ID,
+				Name:       call.Function.Name,
+				Arguments:  call.Function.Arguments,
+			}
+			if emit != nil {
+				emit(event)
+			}
+			started := time.Now()
 			var output string
 
 			handler, ok := handlers[call.Function.Name]
 			if !ok {
 				output = "Unknown tool"
+				event.IsError = true
 			} else {
 				result, err := handler(
 					ctx,
@@ -38,6 +50,7 @@ func Run(ctx context.Context, request *Request, client *Client, handlers map[str
 				)
 				if err != nil {
 					output = "Error: " + err.Error()
+					event.IsError = true
 				} else {
 					output = result
 				}
@@ -49,6 +62,12 @@ func Run(ctx context.Context, request *Request, client *Client, handlers map[str
 				ToolCallID: call.ID,
 			})
 
+			event.Type = "tool_execution_end"
+			event.Output = output
+			event.Duration = time.Since(started)
+			if emit != nil {
+				emit(event)
+			}
 		}
 	}
 	return "", fmt.Errorf("model request limit reached")

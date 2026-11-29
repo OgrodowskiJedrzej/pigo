@@ -75,8 +75,8 @@ func main() {
 		},
 	}
 
-	runChat(modelName, func(prompt string) (string, error) {
+	runChat(modelName, func(prompt string, emit func(llm.ToolEvent)) (string, error) {
 		request := llm.CreateCompletionsRequest(server.Model, prompt, tools)
-		return llm.Run(ctx, &request, client, handlers)
+		return llm.Run(ctx, &request, client, handlers, emit)
 	})
 }

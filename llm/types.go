@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os/exec"
+	"time"
 )
 
 type Request struct {
@@ -59,4 +60,14 @@ type ToolCall struct {
 type FunctionCall struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
+}
+
+type ToolEvent struct {
+	Type       string
+	ToolCallID string
+	Name       string
+	Arguments  string
+	Output     string
+	IsError    bool
+	Duration   time.Duration
 }
