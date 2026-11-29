@@ -1,6 +1,6 @@
 package llm
 
-func CreateCompletionsRequest(model, prompt string) Request {
+func CreateCompletionsRequest(model, prompt string, tools []Tool) Request {
 	request := Request{
 		Model: model,
 		Messages: []Message{
@@ -13,6 +13,7 @@ func CreateCompletionsRequest(model, prompt string) Request {
 				Content: prompt,
 			},
 		},
+		Tools:  tools,
 		Stream: false,
 	}
 

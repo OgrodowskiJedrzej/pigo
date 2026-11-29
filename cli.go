@@ -10,23 +10,43 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-func runChat(send func(string) (string, error)) {
-	if _, err := tea.NewProgram(initialModel(send)).Run(); err != nil {
+func selectModel(defaultModel string) (string, error) {
+	result, err := tea.NewProgram(initialSelectionModel(defaultModel)).Run()
+	if err != nil {
+		return "", err
+	}
+	return result.(model).modelName, nil
+}
+
+func initialSelectionModel(defaultModel string) model {
+	m := initialModel(nil)
+	m.selecting = true
+	m.input = []rune(defaultModel)
+	m.cursor = len(m.input)
+	return m
+}
+
+func runChat(modelName string, send func(string) (string, error)) {
+	m := initialModel(send)
+	m.modelName = modelName
+	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
 type model struct {
-	send     func(string) (string, error)
-	messages []string
-	input    []rune
-	cursor   int
-	width    int
-	height   int
-	scroll   int
-	waiting  bool
-	err      error
+	modelName string
+	selecting bool
+	send      func(string) (string, error)
+	messages  []string
+	input     []rune
+	cursor    int
+	width     int
+	height    int
+	scroll    int
+	waiting   bool
+	err       error
 }
 
 type completionMsg struct {
@@ -89,6 +109,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if prompt == "" {
 				return m, nil
 			}
+			if m.selecting {
+				m.modelName = prompt
+				return m, tea.Quit
+			}
 			m.messages = append(m.messages, "> "+prompt)
 			m.input = nil
 			m.cursor = 0
@@ -142,7 +166,9 @@ func (m model) View() tea.View {
 	}
 
 	status := "Enter: wyślij · PgUp/PgDn: historia · Ctrl+C: wyjdź"
-	if m.waiting {
+	if m.selecting {
+		status = "Edytuj nazwę · Enter: zatwierdź · Esc: wyjdź"
+	} else if m.waiting {
 		status = "Myślę…"
 	} else if m.err != nil {
 		status = fmt.Sprintf("Błąd: %v", m.err)
@@ -154,7 +180,11 @@ func (m model) View() tea.View {
 	inputEnd := min(len(m.input), inputStart+inputWidth)
 	input := string(m.input[inputStart:inputEnd])
 	separator := strings.Repeat("─", m.width)
-	header := wrapText("pi-go · chat", m.width)[0]
+	headerText := "pi-go · " + m.modelName
+	if m.selecting {
+		headerText = "pi-go · wybierz model"
+	}
+	header := wrapText(headerText, m.width)[0]
 	v := tea.NewView(header + "\n" + strings.Join(visible, "\n") + "\n" + separator + "\n> " + input + "\n" + status)
 	if !m.waiting {
 		v.Cursor = tea.NewCursor(2+m.cursor-inputStart, page+2)

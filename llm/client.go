@@ -15,10 +15,10 @@ func NewClient(model, address string) *Client {
 	}
 }
 
-func (c *Client) Send(request Request) (string, error) {
+func (c *Client) Send(request Request) (Message, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
-		return "", err
+		return Message{}, err
 	}
 
 	resp, err := c.http.Post(
@@ -27,7 +27,7 @@ func (c *Client) Send(request Request) (string, error) {
 		bytes.NewReader(body),
 	)
 	if err != nil {
-		return "", err
+		return Message{}, err
 	}
 	defer resp.Body.Close()
 
@@ -37,12 +37,12 @@ func (c *Client) Send(request Request) (string, error) {
 		} `json:"choices"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", err
+		return Message{}, err
 	}
 	if len(result.Choices) == 0 {
-		return "", fmt.Errorf("Empty answer")
+		return Message{}, fmt.Errorf("Empty answer")
 	}
 
-	content := result.Choices[0].Message.Content
+	content := result.Choices[0].Message
 	return content, nil
 }
