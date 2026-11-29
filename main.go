@@ -2,11 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/pigo/llm"
+	"github.com/pigo/tools"
 )
 
 func main() {
@@ -36,47 +35,22 @@ func main() {
 		address,
 	)
 
-	tools := []llm.Tool{
-		{
-			Type: "function",
-			Function: llm.Function{
-				Name:        "read_file",
-				Description: "Read a text file at an absolute path or a path relative to the working directory.",
-				Parameters: map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"path": map[string]any{
-							"type": "string",
-						},
-					},
-					"required":             []string{"path"},
-					"additionalProperties": false,
-				},
-			},
-		},
+	toolDefinitions := []llm.Tool{
+		tools.ReadFileDefinition(),
+		tools.BashDefinition(),
 	}
 
 	handlers := map[string]llm.ToolHandler{
-		"read_file": func(ctx context.Context, arguments json.RawMessage) (string, error) {
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-			var args struct {
-				Path string `json:"path"`
-			}
-			if err := json.Unmarshal(arguments, &args); err != nil {
-				return "", err
-			}
-			content, err := os.ReadFile(args.Path)
-			if err != nil {
-				return "", err
-			}
-			return string(content), nil
-		},
+		"read_file": tools.ReadFile,
+		"bash":      tools.Bash,
 	}
 
+	request := llm.CreateCompletionsRequest(server.Model, toolDefinitions)
 	runChat(modelName, func(prompt string, emit func(llm.ToolEvent)) (string, error) {
-		request := llm.CreateCompletionsRequest(server.Model, prompt, tools)
+		request.Messages = append(request.Messages, llm.Message{
+			Role:    "user",
+			Content: prompt,
+		})
 		return llm.Run(ctx, &request, client, handlers, emit)
 	})
 }

@@ -48,11 +48,13 @@ func Run(ctx context.Context, request *Request, client *Client, handlers map[str
 					ctx,
 					json.RawMessage(call.Function.Arguments),
 				)
+				output = result
 				if err != nil {
-					output = "Error: " + err.Error()
+					if output != "" {
+						output += "\n"
+					}
+					output += "Error: " + err.Error()
 					event.IsError = true
-				} else {
-					output = result
 				}
 			}
 
