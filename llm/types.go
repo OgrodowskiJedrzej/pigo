@@ -9,10 +9,14 @@ import (
 )
 
 type Request struct {
-	Model    string    `json:"model"` // here maybe list of literals?
-	Messages []Message `json:"messages"`
-	Tools    []Tool    `json:"tools,omitempty"`
-	Stream   bool      `json:"stream"`
+	Model       string    `json:"model"` // here maybe list of literals?
+	Messages    []Message `json:"messages"`
+	Tools       []Tool    `json:"tools,omitempty"`
+	Stream      bool      `json:"stream"`
+	MaxTokens   int       `json:"max_tokens,omitempty"`
+	Temperature float64   `json:"temperature,omitempty"`
+	TopP        float64   `json:"top_p,omitempty"`
+	TopK        int       `json:"top_k,omitempty"`
 }
 
 type Message struct {

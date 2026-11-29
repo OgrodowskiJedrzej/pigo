@@ -9,7 +9,7 @@ import (
 )
 
 func main() {
-	modelName, err := selectModel("mlx-community/Qwen3-1.7B-4bit")
+	modelName, err := selectModel("mlx-community/Qwen3-8B-4bit")
 	if err != nil {
 		panic(err)
 	}
