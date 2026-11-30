@@ -54,7 +54,7 @@ func Run(ctx context.Context, request *Request, client *Client, handlers map[str
 		}
 
 		emit(AgentEvent{Type: "message_start"})
-		message, truncated, err := client.Send(
+		response, err := client.Send(
 			ctx,
 			*request,
 			func(delta string) { emit(AgentEvent{Type: "text_delta", Delta: delta}) },
@@ -62,6 +62,7 @@ func Run(ctx context.Context, request *Request, client *Client, handlers map[str
 		if err != nil {
 			return "", err
 		}
+		message := response.Message
 
 		// invalid JSON can break the next request
 		calls := slices.Clone(message.ToolCalls)
@@ -72,7 +73,7 @@ func Run(ctx context.Context, request *Request, client *Client, handlers map[str
 		}
 		request.Messages = append(request.Messages, message)
 
-		if truncated {
+		if response.FinishReason == "length" {
 			note := "\n\n[response truncated: max_tokens]"
 			emit(AgentEvent{Type: "text_delta", Delta: note})
 			return message.Content + note, nil

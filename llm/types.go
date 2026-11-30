@@ -39,3 +39,8 @@ type FunctionCall struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
 }
+
+type Response struct {
+	Message      Message
+	FinishReason string
+}

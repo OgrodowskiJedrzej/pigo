@@ -25,30 +25,30 @@ func NewClient(address string) *Client {
 	}
 }
 
-func (c *Client) Send(ctx context.Context, request Request, emit func(string)) (Message, bool, error) {
+func (c *Client) Send(ctx context.Context, request Request, emit func(string)) (Response, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
-		return Message{}, false, err
+		return Response{}, err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.address, bytes.NewReader(body))
 	if err != nil {
-		return Message{}, false, err
+		return Response{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Message{}, false, err
+		return Response{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return Message{}, false, fmt.Errorf("model server returned %s: %s", resp.Status, strings.TrimSpace(string(detail)))
+		return Response{}, fmt.Errorf("model server returned %s: %s", resp.Status, strings.TrimSpace(string(detail)))
 	}
 	return readStream(resp.Body, emit)
 }
 
-func readStream(body io.Reader, emit func(string)) (Message, bool, error) {
+func readStream(body io.Reader, emit func(string)) (Response, error) {
 	reader := bufio.NewReader(body)
 	message := Message{Role: "assistant"}
 	calls := make(map[int]*ToolCall)
@@ -56,7 +56,7 @@ func readStream(body io.Reader, emit func(string)) (Message, bool, error) {
 	for {
 		data, err := readSSEData(reader)
 		if err != nil {
-			return Message{}, false, fmt.Errorf("read model stream: %w", err)
+			return Response{}, fmt.Errorf("read model stream: %w", err)
 		}
 		if data == "[DONE]" {
 			break
@@ -77,7 +77,7 @@ func readStream(body io.Reader, emit func(string)) (Message, bool, error) {
 			} `json:"choices"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			return Message{}, false, fmt.Errorf("decode model stream: %w", err)
+			return Response{}, fmt.Errorf("decode model stream: %w", err)
 		}
 		for _, choice := range chunk.Choices {
 			if choice.Index != 0 {
@@ -108,22 +108,22 @@ func readStream(body io.Reader, emit func(string)) (Message, bool, error) {
 		}
 	}
 	if finishReason == "length" {
-		return message, true, nil
+		return Response{Message: message, FinishReason: finishReason}, nil
 	}
 	if finishReason != "stop" && finishReason != "tool_calls" {
-		return Message{}, false, fmt.Errorf("model stream did not complete: finish_reason=%q", finishReason)
+		return Response{}, fmt.Errorf("model stream did not complete: finish_reason=%q", finishReason)
 	}
 	if finishReason == "tool_calls" && len(calls) == 0 {
-		return Message{}, false, fmt.Errorf("model stream finished with tool_calls but returned no tool calls")
+		return Response{}, fmt.Errorf("model stream finished with tool_calls but returned no tool calls")
 	}
 	for _, index := range slices.Sorted(maps.Keys(calls)) {
 		call := calls[index]
 		if call.ID == "" || call.Function.Name == "" {
-			return Message{}, false, fmt.Errorf("incomplete tool call at index %d", index)
+			return Response{}, fmt.Errorf("incomplete tool call at index %d", index)
 		}
 		message.ToolCalls = append(message.ToolCalls, *call)
 	}
-	return message, false, nil
+	return Response{Message: message, FinishReason: finishReason}, nil
 }
 
 func readSSEData(reader *bufio.Reader) (string, error) {
