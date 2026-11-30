@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -20,33 +21,67 @@ type AgentEvent struct {
 	Duration   time.Duration
 }
 
+func validArguments(arguments string) bool {
+	var object map[string]json.RawMessage
+	return json.Unmarshal([]byte(arguments), &object) == nil && object != nil
+}
+
+func callTool(ctx context.Context, handlers map[string]ToolHandler, call ToolCall) (string, bool) {
+	if !validArguments(call.Function.Arguments) {
+		return "Error: invalid JSON arguments: " + call.Function.Arguments, true
+	}
+	handler, ok := handlers[call.Function.Name]
+	if !ok {
+		return "Unknown tool", true
+	}
+	output, err := handler(ctx, json.RawMessage(call.Function.Arguments))
+	if err != nil {
+		if output != "" {
+			output += "\n"
+		}
+		return output + "Error: " + err.Error(), true
+	}
+	return output, false
+}
+
 func Run(ctx context.Context, request *Request, client *Client, handlers map[string]ToolHandler, emit func(AgentEvent)) (string, error) {
+	if emit == nil {
+		emit = func(AgentEvent) {}
+	}
 	for range 16 {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
 
-		if emit != nil {
-			emit(AgentEvent{Type: "message_start"})
-		}
-		message, err := client.Send(
+		emit(AgentEvent{Type: "message_start"})
+		message, truncated, err := client.Send(
 			ctx,
 			*request,
-			func(delta string) {
-				if emit != nil {
-					emit(AgentEvent{Type: "text_delta", Delta: delta})
-				}
-			})
+			func(delta string) { emit(AgentEvent{Type: "text_delta", Delta: delta}) },
+		)
 		if err != nil {
 			return "", err
 		}
+
+		// invalid JSON can break the next request
+		calls := slices.Clone(message.ToolCalls)
+		for i, call := range message.ToolCalls {
+			if !validArguments(call.Function.Arguments) {
+				message.ToolCalls[i].Function.Arguments = "{}"
+			}
+		}
 		request.Messages = append(request.Messages, message)
 
-		if len(message.ToolCalls) == 0 {
+		if truncated {
+			note := "\n\n[response truncated: max_tokens]"
+			emit(AgentEvent{Type: "text_delta", Delta: note})
+			return message.Content + note, nil
+		}
+		if len(calls) == 0 {
 			return message.Content, nil
 		}
 
-		for _, call := range message.ToolCalls {
+		for _, call := range calls {
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
@@ -56,30 +91,10 @@ func Run(ctx context.Context, request *Request, client *Client, handlers map[str
 				Name:       call.Function.Name,
 				Arguments:  call.Function.Arguments,
 			}
-			if emit != nil {
-				emit(event)
-			}
+			emit(event)
 			started := time.Now()
-			var output string
 
-			handler, ok := handlers[call.Function.Name]
-			if !ok {
-				output = "Unknown tool"
-				event.IsError = true
-			} else {
-				result, err := handler(
-					ctx,
-					json.RawMessage(call.Function.Arguments),
-				)
-				output = result
-				if err != nil {
-					if output != "" {
-						output += "\n"
-					}
-					output += "Error: " + err.Error()
-					event.IsError = true
-				}
-			}
+			output, isError := callTool(ctx, handlers, call)
 
 			request.Messages = append(request.Messages, Message{
 				Role:       "tool",
@@ -89,10 +104,9 @@ func Run(ctx context.Context, request *Request, client *Client, handlers map[str
 
 			event.Type = "tool_execution_end"
 			event.Output = output
+			event.IsError = isError
 			event.Duration = time.Since(started)
-			if emit != nil {
-				emit(event)
-			}
+			emit(event)
 		}
 	}
 	return "", fmt.Errorf("model request limit reached")

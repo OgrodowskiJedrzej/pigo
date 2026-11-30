@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 
 	"github.com/pigo/llm"
@@ -20,8 +21,11 @@ func WriteFileDefinition() llm.Tool {
 					"path": map[string]any{
 						"type": "string",
 					},
+					"content": map[string]any{
+						"type": "string",
+					},
 				},
-				"required":             []string{"path"},
+				"required":             []string{"path", "content"},
 				"additionalProperties": false,
 			},
 		},
@@ -29,18 +33,19 @@ func WriteFileDefinition() llm.Tool {
 }
 
 func WriteFile(ctx context.Context, arguments json.RawMessage) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
 	var args struct {
-		Path    string `json:"path"`
-		Content string `json:"content"`
+		Path    string  `json:"path"`
+		Content *string `json:"content"`
 	}
 	if err := json.Unmarshal(arguments, &args); err != nil {
 		return "", err
 	}
 
-	if err := os.WriteFile(args.Path, []byte(args.Content), 0644); err != nil {
+	if args.Content == nil {
+		return "", fmt.Errorf("content is required and must be a string")
+	}
+
+	if err := os.WriteFile(args.Path, []byte(*args.Content), 0644); err != nil {
 		return "", err
 	}
 	return "File written.", nil

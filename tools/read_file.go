@@ -29,9 +29,6 @@ func ReadFileDefinition() llm.Tool {
 }
 
 func ReadFile(ctx context.Context, arguments json.RawMessage) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
 	var args struct {
 		Path string `json:"path"`
 	}

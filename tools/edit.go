@@ -53,9 +53,6 @@ func EditDefinition() llm.Tool {
 }
 
 func Edit(ctx context.Context, arguments json.RawMessage) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
 	var args struct {
 		Path  string `json:"path"`
 		Edits []struct {

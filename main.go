@@ -30,23 +30,22 @@ func main() {
 		server.Port,
 	)
 
-	client := llm.NewClient(
-		server.Model,
-		address,
-	)
+	client := llm.NewClient(address)
 
-	toolDefinitions := []llm.Tool{
-		tools.ReadFileDefinition(),
-		tools.BashDefinition(),
-		tools.EditDefinition(),
-		tools.WriteFileDefinition(),
+	registered := []struct {
+		definition llm.Tool
+		handler    llm.ToolHandler
+	}{
+		{tools.ReadFileDefinition(), tools.ReadFile},
+		{tools.BashDefinition(), tools.Bash},
+		{tools.EditDefinition(), tools.Edit},
+		{tools.WriteFileDefinition(), tools.WriteFile},
 	}
-
-	handlers := map[string]llm.ToolHandler{
-		"read_file":  tools.ReadFile,
-		"bash":       tools.Bash,
-		"edit":       tools.Edit,
-		"write_file": tools.WriteFile,
+	var toolDefinitions []llm.Tool
+	handlers := map[string]llm.ToolHandler{}
+	for _, tool := range registered {
+		toolDefinitions = append(toolDefinitions, tool.definition)
+		handlers[tool.definition.Function.Name] = tool.handler
 	}
 
 	request := llm.CreateCompletionsRequest(server.Model, toolDefinitions)

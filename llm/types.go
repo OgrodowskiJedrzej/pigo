@@ -1,7 +1,7 @@
 package llm
 
 type Request struct {
-	Model       string    `json:"model"` // here maybe list of literals?
+	Model       string    `json:"model"`
 	Messages    []Message `json:"messages"`
 	Tools       []Tool    `json:"tools,omitempty"`
 	Stream      bool      `json:"stream"`
@@ -16,10 +16,6 @@ type Message struct {
 	Content    string     `json:"content"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
-}
-
-type Options struct {
-	// place for chat api options
 }
 
 type Tool struct {

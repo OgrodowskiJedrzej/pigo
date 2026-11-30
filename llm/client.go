@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
-	"time"
 )
 
 type Client struct {
@@ -18,57 +18,37 @@ type Client struct {
 	address string
 }
 
-func NewClient(model, address string) *Client {
+func NewClient(address string) *Client {
 	return &Client{
-		http:    &http.Client{Timeout: 2 * time.Minute},
+		http:    &http.Client{},
 		address: address,
 	}
 }
 
-func (c *Client) Send(ctx context.Context, request Request, emit func(string)) (Message, error) {
+func (c *Client) Send(ctx context.Context, request Request, emit func(string)) (Message, bool, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
-		return Message{}, err
+		return Message{}, false, err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.address, bytes.NewReader(body))
 	if err != nil {
-		return Message{}, err
+		return Message{}, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Message{}, err
+		return Message{}, false, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return Message{}, fmt.Errorf("model server returned %s: %s", resp.Status, strings.TrimSpace(string(detail)))
+		return Message{}, false, fmt.Errorf("model server returned %s: %s", resp.Status, strings.TrimSpace(string(detail)))
 	}
-	if request.Stream {
-		return readStream(resp.Body, emit)
-	}
-
-	var result struct {
-		Choices []struct {
-			Message Message `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return Message{}, err
-	}
-	if len(result.Choices) == 0 {
-		return Message{}, fmt.Errorf("Empty answer")
-	}
-
-	message := result.Choices[0].Message
-	if emit != nil && message.Content != "" {
-		emit(message.Content)
-	}
-	return message, nil
+	return readStream(resp.Body, emit)
 }
 
-func readStream(body io.Reader, emit func(string)) (Message, error) {
+func readStream(body io.Reader, emit func(string)) (Message, bool, error) {
 	reader := bufio.NewReader(body)
 	message := Message{Role: "assistant"}
 	calls := make(map[int]*ToolCall)
@@ -76,7 +56,7 @@ func readStream(body io.Reader, emit func(string)) (Message, error) {
 	for {
 		data, err := readSSEData(reader)
 		if err != nil {
-			return Message{}, fmt.Errorf("read model stream: %w", err)
+			return Message{}, false, fmt.Errorf("read model stream: %w", err)
 		}
 		if data == "[DONE]" {
 			break
@@ -97,7 +77,7 @@ func readStream(body io.Reader, emit func(string)) (Message, error) {
 			} `json:"choices"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			return Message{}, fmt.Errorf("decode model stream: %w", err)
+			return Message{}, false, fmt.Errorf("decode model stream: %w", err)
 		}
 		for _, choice := range chunk.Choices {
 			if choice.Index != 0 {
@@ -127,22 +107,23 @@ func readStream(body io.Reader, emit func(string)) (Message, error) {
 			}
 		}
 	}
+	if finishReason == "length" {
+		return message, true, nil
+	}
 	if finishReason != "stop" && finishReason != "tool_calls" {
-		return Message{}, fmt.Errorf("model stream did not complete: finish_reason=%q", finishReason)
+		return Message{}, false, fmt.Errorf("model stream did not complete: finish_reason=%q", finishReason)
 	}
-	indexes := make([]int, 0, len(calls))
-	for index := range calls {
-		indexes = append(indexes, index)
+	if finishReason == "tool_calls" && len(calls) == 0 {
+		return Message{}, false, fmt.Errorf("model stream finished with tool_calls but returned no tool calls")
 	}
-	sort.Ints(indexes)
-	for _, index := range indexes {
+	for _, index := range slices.Sorted(maps.Keys(calls)) {
 		call := calls[index]
-		if call.ID == "" || call.Function.Name == "" || !json.Valid([]byte(call.Function.Arguments)) {
-			return Message{}, fmt.Errorf("incomplete tool call at index %d", index)
+		if call.ID == "" || call.Function.Name == "" {
+			return Message{}, false, fmt.Errorf("incomplete tool call at index %d", index)
 		}
 		message.ToolCalls = append(message.ToolCalls, *call)
 	}
-	return message, nil
+	return message, false, nil
 }
 
 func readSSEData(reader *bufio.Reader) (string, error) {
