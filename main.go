@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/pigo/cli"
 	"github.com/pigo/llm"
 	"github.com/pigo/tools"
 )
@@ -63,7 +64,7 @@ func main() {
 		request.Params = params
 		return nil
 	}
-	runChat(slices.Sorted(maps.Keys(cfg.Models)), cfg.Model, setModel, func(prompt string, emit func(llm.AgentEvent)) (string, error) {
+	cli.Run(slices.Sorted(maps.Keys(cfg.Models)), cfg.Model, setModel, func(prompt string, emit func(llm.AgentEvent)) (string, error) {
 		request.Messages = append(request.Messages, llm.Message{
 			Role:    "user",
 			Content: prompt,
