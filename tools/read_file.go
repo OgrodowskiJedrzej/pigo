@@ -2,7 +2,8 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"os"
 
 	"github.com/pigo/llm"
@@ -28,11 +29,11 @@ func ReadFileDefinition() llm.Tool {
 	}
 }
 
-func ReadFile(ctx context.Context, arguments json.RawMessage) (string, error) {
+func ReadFile(ctx context.Context, arguments jsontext.Value) (string, error) {
 	var args struct {
 		Path string `json:"path"`
 	}
-	if err := json.Unmarshal(arguments, &args); err != nil {
+	if err := json.Unmarshal(arguments, &args, json.MatchCaseInsensitiveNames(true)); err != nil {
 		return "", err
 	}
 	content, err := os.ReadFile(args.Path)

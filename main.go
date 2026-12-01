@@ -2,35 +2,40 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"maps"
+	"net/http"
+	"os"
+	"slices"
+	"time"
 
 	"github.com/pigo/llm"
 	"github.com/pigo/tools"
 )
 
 func main() {
-	modelName, err := selectModel("mlx-community/Qwen3-8B-4bit")
+	configPath := flag.String("config", ".pigo/config.json", "path to config file")
+	flag.Parse()
+
+	cfg, err := loadConfig(*configPath)
 	if err != nil {
-		panic(err)
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
+
+	health := http.Client{Timeout: 2 * time.Second}
+	resp, err := health.Get(cfg.URL + "/health")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(os.Stderr, "model server not reachable at %s — start it with: mlx_lm.server --port 8080\n", cfg.URL)
+		os.Exit(1)
+	}
+	resp.Body.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	server := llm.Server{
-		Model: modelName,
-		Port:  8080,
-	}
-	if err := server.Start(ctx); err != nil {
-		panic(err)
-	}
-
-	address := fmt.Sprintf(
-		"http://127.0.0.1:%d/v1/chat/completions",
-		server.Port,
-	)
-
-	client := llm.NewClient(address)
+	client := llm.NewClient(cfg.URL)
 
 	registered := []struct {
 		definition llm.Tool
@@ -48,12 +53,21 @@ func main() {
 		handlers[tool.definition.Function.Name] = tool.handler
 	}
 
-	request := llm.CreateCompletionsRequest(server.Model, toolDefinitions)
-	runChat(modelName, func(prompt string, emit func(llm.AgentEvent)) (string, error) {
+	request := llm.NewRequest(cfg.Model, cfg.Models[cfg.Model], toolDefinitions)
+	setModel := func(id string) error {
+		params, ok := cfg.Models[id]
+		if !ok {
+			return fmt.Errorf("unknown model %q", id)
+		}
+		request.Model = id
+		request.Params = params
+		return nil
+	}
+	runChat(slices.Sorted(maps.Keys(cfg.Models)), cfg.Model, setModel, func(prompt string, emit func(llm.AgentEvent)) (string, error) {
 		request.Messages = append(request.Messages, llm.Message{
 			Role:    "user",
 			Content: prompt,
 		})
-		return llm.Run(ctx, &request, client, handlers, emit)
+		return llm.Run(ctx, &request, client, handlers, cfg.MaxTurns, emit)
 	})
 }

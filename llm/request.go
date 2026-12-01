@@ -1,6 +1,6 @@
 package llm
 
-func CreateCompletionsRequest(model string, tools []Tool) Request {
+func NewRequest(model string, params map[string]any, tools []Tool) Request {
 	request := Request{
 		Model: model,
 		Messages: []Message{
@@ -37,12 +37,9 @@ Grounding and scope:
 - Give the requested result, not merely a plan or a promise to call tools. If blocked, state the concrete obstacle.`,
 			},
 		},
-		Tools:       tools,
-		Stream:      true,
-		MaxTokens:   2048,
-		Temperature: 0.6,
-		TopP:        0.95,
-		TopK:        20,
+		Tools:  tools,
+		Stream: true,
+		Params: params,
 	}
 
 	return request

@@ -2,13 +2,14 @@ package llm
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"time"
 )
 
-type ToolHandler func(context.Context, json.RawMessage) (string, error)
+type ToolHandler func(context.Context, jsontext.Value) (string, error)
 
 type AgentEvent struct {
 	Type       string
@@ -22,8 +23,8 @@ type AgentEvent struct {
 }
 
 func validArguments(arguments string) bool {
-	var object map[string]json.RawMessage
-	return json.Unmarshal([]byte(arguments), &object) == nil && object != nil
+	var object map[string]jsontext.Value
+	return json.Unmarshal([]byte(arguments), &object, json.MatchCaseInsensitiveNames(true)) == nil && object != nil
 }
 
 func callTool(ctx context.Context, handlers map[string]ToolHandler, call ToolCall) (string, bool) {
@@ -34,7 +35,7 @@ func callTool(ctx context.Context, handlers map[string]ToolHandler, call ToolCal
 	if !ok {
 		return "Unknown tool", true
 	}
-	output, err := handler(ctx, json.RawMessage(call.Function.Arguments))
+	output, err := handler(ctx, jsontext.Value(call.Function.Arguments))
 	if err != nil {
 		if output != "" {
 			output += "\n"
@@ -44,11 +45,11 @@ func callTool(ctx context.Context, handlers map[string]ToolHandler, call ToolCal
 	return output, false
 }
 
-func Run(ctx context.Context, request *Request, client *Client, handlers map[string]ToolHandler, emit func(AgentEvent)) (string, error) {
+func Run(ctx context.Context, request *Request, client *Client, handlers map[string]ToolHandler, maxTurns int, emit func(AgentEvent)) (string, error) {
 	if emit == nil {
 		emit = func(AgentEvent) {}
 	}
-	for range 16 {
+	for range maxTurns {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}

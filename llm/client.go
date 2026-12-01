@@ -4,7 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -18,15 +19,15 @@ type Client struct {
 	address string
 }
 
-func NewClient(address string) *Client {
+func NewClient(url string) *Client {
 	return &Client{
 		http:    &http.Client{},
-		address: address,
+		address: url + "/v1/chat/completions",
 	}
 }
 
 func (c *Client) Send(ctx context.Context, request Request, emit func(string)) (Response, error) {
-	body, err := json.Marshal(request)
+	body, err := json.Marshal(request, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return Response{}, err
 	}
@@ -76,7 +77,7 @@ func readStream(body io.Reader, emit func(string)) (Response, error) {
 				} `json:"delta"`
 			} `json:"choices"`
 		}
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+		if err := json.Unmarshal([]byte(data), &chunk, json.MatchCaseInsensitiveNames(true), jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true)); err != nil {
 			return Response{}, fmt.Errorf("decode model stream: %w", err)
 		}
 		for _, choice := range chunk.Choices {

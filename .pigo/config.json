@@ -1,0 +1,16 @@
+{
+    "url": "http://127.0.0.1:8080",
+    "model": "mlx-community/Qwen3-8B-4bit",
+    "maxTurns": 16,
+    "models": {
+        "mlx-community/Qwen3-8B-4bit": {
+            "max_tokens": 4096,
+            "temperature": 0.6,
+            "top_p": 0.95,
+            "top_k": 20,
+            "chat_template_kwargs": {
+                "enable_thinking": true
+            }
+        }
+    }
+}

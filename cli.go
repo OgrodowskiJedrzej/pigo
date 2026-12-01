@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,23 +13,7 @@ import (
 	"github.com/pigo/llm"
 )
 
-func selectModel(defaultModel string) (string, error) {
-	result, err := tea.NewProgram(initialSelectionModel(defaultModel)).Run()
-	if err != nil {
-		return "", err
-	}
-	return result.(model).modelName, nil
-}
-
-func initialSelectionModel(defaultModel string) model {
-	m := initialModel(nil)
-	m.selecting = true
-	m.input = []rune(defaultModel)
-	m.cursor = len(m.input)
-	return m
-}
-
-func runChat(modelName string, send func(string, func(llm.AgentEvent)) (string, error)) {
+func runChat(models []string, modelName string, setModel func(string) error, send func(string, func(llm.AgentEvent)) (string, error)) {
 	var program *tea.Program
 	m := initialModel(func(prompt string) (string, error) {
 		return send(prompt, func(event llm.AgentEvent) {
@@ -36,6 +21,8 @@ func runChat(modelName string, send func(string, func(llm.AgentEvent)) (string, 
 		})
 	})
 	m.modelName = modelName
+	m.models = models
+	m.setModel = setModel
 	program = tea.NewProgram(m)
 	if _, err := program.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -45,7 +32,8 @@ func runChat(modelName string, send func(string, func(llm.AgentEvent)) (string, 
 
 type model struct {
 	modelName        string
-	selecting        bool
+	models           []string
+	setModel         func(string) error
 	send             func(string) (string, error)
 	messages         []string
 	streamingMessage int
@@ -175,9 +163,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if prompt == "" {
 				return m, nil
 			}
-			if m.selecting {
-				m.modelName = prompt
-				return m, tea.Quit
+			if prompt == "/model" || strings.HasPrefix(prompt, "/model ") {
+				m.runModelCommand(strings.TrimSpace(strings.TrimPrefix(prompt, "/model")))
+				m.input = nil
+				m.cursor = 0
+				m.scroll = 0
+				return m, nil
 			}
 			m.messages = append(m.messages, "> "+prompt)
 			m.input = nil
@@ -217,6 +208,31 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *model) runModelCommand(arg string) {
+	if arg == "" {
+		var list []string
+		for i, id := range m.models {
+			marker := "  "
+			if id == m.modelName {
+				marker = "* "
+			}
+			list = append(list, fmt.Sprintf("%s%d. %s", marker, i+1, id))
+		}
+		m.messages = append(m.messages, strings.Join(list, "\n"))
+		return
+	}
+	id := arg
+	if n, err := strconv.Atoi(arg); err == nil && n >= 1 && n <= len(m.models) {
+		id = m.models[n-1]
+	}
+	if err := m.setModel(id); err != nil {
+		m.messages = append(m.messages, "Error: "+err.Error())
+		return
+	}
+	m.modelName = id
+	m.messages = append(m.messages, "Model: "+id)
+}
+
 func (m *model) insertInput(text string) {
 	tail := append([]rune(nil), m.input[m.cursor:]...)
 	m.input = append(m.input[:m.cursor], []rune(text)...)
@@ -235,9 +251,7 @@ func (m model) View() tea.View {
 	}
 
 	status := "Enter: wyślij · PgUp/PgDn: historia · Ctrl+C: wyjdź"
-	if m.selecting {
-		status = "Edytuj nazwę · Enter: zatwierdź · Esc: wyjdź"
-	} else if m.waiting {
+	if m.waiting {
 		status = fmt.Sprintf("%c %s", spinnerFrames[m.spinnerFrame], m.activity)
 	} else if m.err != nil {
 		status = fmt.Sprintf("Błąd: %v", m.err)
@@ -250,9 +264,6 @@ func (m model) View() tea.View {
 	input := string(m.input[inputStart:inputEnd])
 	separator := strings.Repeat("─", m.width)
 	headerText := "pi-go · " + m.modelName
-	if m.selecting {
-		headerText = "pi-go · wybierz model"
-	}
 	header := wrapText(headerText, m.width)[0]
 	v := tea.NewView(header + "\n" + strings.Join(visible, "\n") + "\n" + separator + "\n> " + input + "\n" + status)
 	if !m.waiting {

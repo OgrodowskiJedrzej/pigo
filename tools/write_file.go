@@ -2,7 +2,8 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 
@@ -32,12 +33,12 @@ func WriteFileDefinition() llm.Tool {
 	}
 }
 
-func WriteFile(ctx context.Context, arguments json.RawMessage) (string, error) {
+func WriteFile(ctx context.Context, arguments jsontext.Value) (string, error) {
 	var args struct {
 		Path    string  `json:"path"`
 		Content *string `json:"content"`
 	}
-	if err := json.Unmarshal(arguments, &args); err != nil {
+	if err := json.Unmarshal(arguments, &args, json.MatchCaseInsensitiveNames(true)); err != nil {
 		return "", err
 	}
 

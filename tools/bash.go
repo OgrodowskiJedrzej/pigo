@@ -2,7 +2,8 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -42,13 +43,13 @@ func BashDefinition() llm.Tool {
 	}
 }
 
-func Bash(ctx context.Context, arguments json.RawMessage) (string, error) {
+func Bash(ctx context.Context, arguments jsontext.Value) (string, error) {
 	var args struct {
 		Command        string `json:"command"`
 		TimeoutSeconds int    `json:"timeout_seconds"`
 	}
 	args.TimeoutSeconds = 30
-	if err := json.Unmarshal(arguments, &args); err != nil {
+	if err := json.Unmarshal(arguments, &args, json.MatchCaseInsensitiveNames(true)); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(args.Command) == "" {

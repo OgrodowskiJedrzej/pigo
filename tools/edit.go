@@ -2,7 +2,8 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"sort"
@@ -52,7 +53,7 @@ func EditDefinition() llm.Tool {
 	}
 }
 
-func Edit(ctx context.Context, arguments json.RawMessage) (string, error) {
+func Edit(ctx context.Context, arguments jsontext.Value) (string, error) {
 	var args struct {
 		Path  string `json:"path"`
 		Edits []struct {
@@ -60,7 +61,7 @@ func Edit(ctx context.Context, arguments json.RawMessage) (string, error) {
 			NewText *string `json:"newText"`
 		} `json:"edits"`
 	}
-	if err := json.Unmarshal(arguments, &args); err != nil {
+	if err := json.Unmarshal(arguments, &args, json.MatchCaseInsensitiveNames(true)); err != nil {
 		return "", err
 	}
 	if len(args.Edits) == 0 {
