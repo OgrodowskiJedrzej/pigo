@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/pigo/llm"
+	"github.com/OgrodowskiJedrzej/pigo/llm"
 )
 
 func BashDefinition() llm.Tool {

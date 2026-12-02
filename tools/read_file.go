@@ -6,7 +6,7 @@ import (
 	"encoding/json/v2"
 	"os"
 
-	"github.com/pigo/llm"
+	"github.com/OgrodowskiJedrzej/pigo/llm"
 )
 
 func ReadFileDefinition() llm.Tool {
