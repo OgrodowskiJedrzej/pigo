@@ -1,6 +1,6 @@
 // Adapted from https://github.com/charmbracelet/bubbletea/blob/main/examples/chat/main.go
 
-package main
+package cli
 
 import (
 	"fmt"
@@ -10,10 +10,12 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/pigo/llm"
 )
 
-func runChat(models []string, modelName string, setModel func(string) error, send func(string, func(llm.AgentEvent)) (string, error)) {
+func Run(models []string, modelName string, setModel func(string) error, send func(string, func(llm.AgentEvent)) (string, error)) {
 	var program *tea.Program
 	m := initialModel(func(prompt string) (string, error) {
 		return send(prompt, func(event llm.AgentEvent) {
@@ -35,7 +37,7 @@ type model struct {
 	models           []string
 	setModel         func(string) error
 	send             func(string) (string, error)
-	messages         []string
+	entries          []entry
 	streamingMessage int
 	input            []rune
 	cursor           int
@@ -49,10 +51,38 @@ type model struct {
 	err              error
 }
 
+type entryKind int
+
+const (
+	userEntry entryKind = iota
+	assistantEntry
+	toolEntry
+	systemEntry
+	errorEntry
+)
+
+type entry struct {
+	kind       entryKind
+	text       string
+	toolCallID string
+	name       string
+	arguments  string
+	output     string
+	isError    bool
+	done       bool
+	duration   time.Duration
+	lines      []string
+}
+
 type completionMsg struct {
 	prompt string
 	err    error
 }
+
+var (
+	userStyle = lipgloss.NewStyle().Background(lipgloss.Color("236"))
+	inputBox  = lipgloss.NewStyle().Border(lipgloss.RoundedBorder())
+)
 
 var spinnerFrames = []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 
@@ -64,19 +94,68 @@ func spinnerTick(id int) tea.Cmd {
 	})
 }
 
-func toolLabels(name string) (string, string) {
+func toolActivity(name string) string {
 	switch name {
 	case "read_file":
-		return "Reading file…", "File read"
+		return "Reading file…"
 	case "write_file":
-		return "Writing file…", "File written"
+		return "Writing file…"
 	case "edit":
-		return "Editing file…", "File edited"
+		return "Editing file…"
 	case "bash":
-		return "Running bash…", "Bash completed"
+		return "Running bash…"
 	default:
-		return "Using " + name + "…", name + " completed"
+		return "Using " + name + "…"
 	}
+}
+
+func (e *entry) render(width int) {
+	var lines []string
+	switch e.kind {
+	case userEntry:
+		for _, line := range strings.Split(ansi.Wrap("> "+e.text, width, ""), "\n") {
+			lines = append(lines, userStyle.Width(width).Render(line))
+		}
+	case assistantEntry:
+		for i, line := range renderMarkdown(e.text, width-2) {
+			prefix := "  "
+			if i == 0 {
+				prefix = "⏺ "
+			}
+			lines = append(lines, prefix+line)
+		}
+	case toolEntry:
+		lines = renderTool(*e, width)
+	case systemEntry:
+		lines = strings.Split(dimStyle.Render(ansi.Wrap(e.text, width, "")), "\n")
+	case errorEntry:
+		lines = strings.Split(redStyle.Render(ansi.Wrap(e.text, width, "")), "\n")
+	}
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, width, "")
+	}
+	e.lines = lines
+}
+
+func (m *model) addEntry(e entry) int {
+	e.render(m.width)
+	m.entries = append(m.entries, e)
+	return len(m.entries) - 1
+}
+
+func (m model) transcript() []string {
+	var lines []string
+	for i, e := range m.entries {
+		if i > 0 && !(e.kind == toolEntry && m.entries[i-1].kind == toolEntry) {
+			lines = append(lines, "")
+		}
+		lines = append(lines, e.lines...)
+	}
+	return lines
+}
+
+func (m model) pageSize() int {
+	return max(1, m.height-5)
 }
 
 func initialModel(send func(string) (string, error)) model {
@@ -97,7 +176,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.WindowSizeMsg:
 		m.width = max(4, msg.Width)
-		m.height = max(5, msg.Height)
+		m.height = max(6, msg.Height)
+		for i := range m.entries {
+			m.entries[i].render(m.width)
+		}
 		m.scroll = 0
 
 	case llm.AgentEvent:
@@ -108,18 +190,26 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "text_delta":
 			m.activity = "Generating response…"
 			if m.streamingMessage < 0 {
-				m.streamingMessage = len(m.messages)
-				m.messages = append(m.messages, "Model:\n")
+				m.streamingMessage = m.addEntry(entry{kind: assistantEntry})
 			}
-			m.messages[m.streamingMessage] += msg.Delta
+			e := &m.entries[m.streamingMessage]
+			e.text += msg.Delta
+			e.render(m.width)
 		case "tool_execution_start":
-			m.activity, _ = toolLabels(msg.Name)
+			m.streamingMessage = -1
+			m.activity = toolActivity(msg.Name)
+			m.addEntry(entry{kind: toolEntry, toolCallID: msg.ToolCallID, name: msg.Name, arguments: msg.Arguments})
 		case "tool_execution_end":
-			_, label := toolLabels(msg.Name)
-			if msg.IsError {
-				m.messages = append(m.messages, fmt.Sprintf("✗ %s · %s", msg.Name, msg.Output))
-			} else {
-				m.messages = append(m.messages, fmt.Sprintf("✓ %s · %.1f ms", label, msg.Duration.Seconds()*1000))
+			for i := len(m.entries) - 1; i >= 0; i-- {
+				e := &m.entries[i]
+				if e.kind == toolEntry && e.toolCallID == msg.ToolCallID {
+					e.output = msg.Output
+					e.isError = msg.IsError
+					e.duration = msg.Duration
+					e.done = true
+					e.render(m.width)
+					break
+				}
 			}
 			m.activity = "Thinking…"
 		}
@@ -145,12 +235,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+c", "esc":
 			return m, tea.Quit
 		case "pgup", "ctrl+u":
-			lines := wrapText(strings.Join(m.messages, "\n\n"), m.width)
-			page := m.height - 4
+			lines := m.transcript()
+			page := m.pageSize()
 			m.scroll = min(m.scroll+page, max(0, len(lines)-page))
 			return m, nil
 		case "pgdown", "ctrl+d":
-			m.scroll = max(0, m.scroll-(m.height-4))
+			m.scroll = max(0, m.scroll-m.pageSize())
 			return m, nil
 		}
 		if m.waiting {
@@ -170,7 +260,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.scroll = 0
 				return m, nil
 			}
-			m.messages = append(m.messages, "> "+prompt)
+			m.addEntry(entry{kind: userEntry, text: prompt})
 			m.input = nil
 			m.cursor = 0
 			m.scroll = 0
@@ -218,7 +308,7 @@ func (m *model) runModelCommand(arg string) {
 			}
 			list = append(list, fmt.Sprintf("%s%d. %s", marker, i+1, id))
 		}
-		m.messages = append(m.messages, strings.Join(list, "\n"))
+		m.addEntry(entry{kind: systemEntry, text: strings.Join(list, "\n")})
 		return
 	}
 	id := arg
@@ -226,11 +316,11 @@ func (m *model) runModelCommand(arg string) {
 		id = m.models[n-1]
 	}
 	if err := m.setModel(id); err != nil {
-		m.messages = append(m.messages, "Error: "+err.Error())
+		m.addEntry(entry{kind: errorEntry, text: "Error: " + err.Error()})
 		return
 	}
 	m.modelName = id
-	m.messages = append(m.messages, "Model: "+id)
+	m.addEntry(entry{kind: systemEntry, text: "Model: " + id})
 }
 
 func (m *model) insertInput(text string) {
@@ -241,8 +331,8 @@ func (m *model) insertInput(text string) {
 }
 
 func (m model) View() tea.View {
-	page := m.height - 4
-	lines := wrapText(strings.Join(m.messages, "\n\n"), m.width)
+	page := m.pageSize()
+	lines := m.transcript()
 	end := len(lines) - min(m.scroll, max(0, len(lines)-page))
 	start := max(0, end-page)
 	visible := append([]string(nil), lines[start:end]...)
@@ -250,38 +340,46 @@ func (m model) View() tea.View {
 		visible = append(visible, "")
 	}
 
-	status := "Enter: wyślij · PgUp/PgDn: historia · Ctrl+C: wyjdź"
+	status := dimStyle.Render("Enter: wyślij · PgUp/PgDn: historia · Ctrl+C: wyjdź")
 	if m.waiting {
-		status = fmt.Sprintf("%c %s", spinnerFrames[m.spinnerFrame], m.activity)
+		status = dimStyle.Render(fmt.Sprintf("%c %s", spinnerFrames[m.spinnerFrame], m.activity))
 	} else if m.err != nil {
-		status = fmt.Sprintf("Błąd: %v", m.err)
+		status = redStyle.Render(fmt.Sprintf("Błąd: %v", m.err))
 	}
-	status = wrapText(status, m.width)[0]
+	status = ansi.Truncate(strings.ReplaceAll(status, "\n", " "), m.width, "…")
 
-	inputWidth := m.width - 3
-	inputStart := max(0, m.cursor-inputWidth)
-	inputEnd := min(len(m.input), inputStart+inputWidth)
-	input := string(m.input[inputStart:inputEnd])
-	separator := strings.Repeat("─", m.width)
-	headerText := "pi-go · " + m.modelName
-	header := wrapText(headerText, m.width)[0]
-	v := tea.NewView(header + "\n" + strings.Join(visible, "\n") + "\n" + separator + "\n> " + input + "\n" + status)
+	textWidth := max(1, m.width-5)
+	atCursor, inputEnd := 1, m.cursor
+	if m.cursor < len(m.input) {
+		atCursor = ansi.StringWidth(string(m.input[m.cursor]))
+		inputEnd++
+	}
+	inputStart, used := m.cursor, atCursor
+	cursorCol := 0
+	for inputStart > 0 {
+		w := ansi.StringWidth(string(m.input[inputStart-1]))
+		if used+w > textWidth {
+			break
+		}
+		used += w
+		cursorCol += w
+		inputStart--
+	}
+	for inputEnd < len(m.input) {
+		w := ansi.StringWidth(string(m.input[inputEnd]))
+		if used+w > textWidth {
+			break
+		}
+		used += w
+		inputEnd++
+	}
+	inputLine := ansi.Truncate("> "+string(m.input[inputStart:inputEnd]), max(1, m.width-2), "")
+	input := inputBox.Width(m.width).Render(inputLine)
+	header := ansi.Truncate(dimStyle.Render(" pi-go · "+m.modelName), m.width, "…")
+	v := tea.NewView(header + "\n" + strings.Join(visible, "\n") + "\n" + input + "\n" + status)
 	if !m.waiting {
-		v.Cursor = tea.NewCursor(2+m.cursor-inputStart, page+2)
+		v.Cursor = tea.NewCursor(3+cursorCol, page+2)
 	}
 	v.AltScreen = true
 	return v
-}
-
-func wrapText(text string, width int) []string {
-	var lines []string
-	for _, line := range strings.Split(text, "\n") {
-		runes := []rune(strings.ReplaceAll(line, "\t", "    "))
-		for len(runes) > width {
-			lines = append(lines, string(runes[:width]))
-			runes = runes[width:]
-		}
-		lines = append(lines, string(runes))
-	}
-	return lines
 }
