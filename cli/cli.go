@@ -11,8 +11,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/OgrodowskiJedrzej/pigo/llm"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/pigo/llm"
 )
 
 func Run(models []string, modelName string, setModel func(string) error, send func(string, func(llm.AgentEvent)) (string, error)) {

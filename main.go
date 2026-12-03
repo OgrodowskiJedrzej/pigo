@@ -10,9 +10,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/pigo/cli"
-	"github.com/pigo/llm"
-	"github.com/pigo/tools"
+	"github.com/OgrodowskiJedrzej/pigo/cli"
+	"github.com/OgrodowskiJedrzej/pigo/llm"
+	"github.com/OgrodowskiJedrzej/pigo/tools"
 )
 
 func main() {

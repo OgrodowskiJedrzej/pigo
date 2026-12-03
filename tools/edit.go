@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/pigo/llm"
+	"github.com/OgrodowskiJedrzej/pigo/llm"
 )
 
 func EditDefinition() llm.Tool {

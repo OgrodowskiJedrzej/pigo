@@ -1,0 +1,13 @@
+pre-commit:
+  jobs:
+    - name: gofmt
+      glob: "*.go"
+      run: gofmt -w {staged_files}
+      stage_fixed: true
+    - name: vet
+      run: go vet ./...
+
+pre-push:
+  jobs:
+    - name: test
+      run: go test ./...
