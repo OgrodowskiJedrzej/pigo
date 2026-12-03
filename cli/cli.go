@@ -15,7 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func Run(models []string, modelName string, setModel func(string) error, send func(string, func(llm.AgentEvent)) (string, error)) {
+func Run(models []string, modelName string, history []llm.Message, setModel func(string) error, send func(string, func(llm.AgentEvent)) (string, error)) {
 	var program *tea.Program
 	m := initialModel(func(prompt string) (string, error) {
 		return send(prompt, func(event llm.AgentEvent) {
@@ -25,11 +25,47 @@ func Run(models []string, modelName string, setModel func(string) error, send fu
 	m.modelName = modelName
 	m.models = models
 	m.setModel = setModel
+	for _, e := range historyEntries(history) {
+		m.addEntry(e)
+	}
 	program = tea.NewProgram(m)
 	if _, err := program.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func historyEntries(history []llm.Message) []entry {
+	results := map[string]string{}
+	for _, message := range history {
+		if message.Role == "tool" {
+			results[message.ToolCallID] = message.Content
+		}
+	}
+	var entries []entry
+	for _, message := range history {
+		switch message.Role {
+		case "user":
+			entries = append(entries, entry{kind: userEntry, text: message.Content})
+		case "assistant":
+			if message.Content != "" {
+				entries = append(entries, entry{kind: assistantEntry, text: message.Content})
+			}
+			for _, call := range message.ToolCalls {
+				output := results[call.ID]
+				entries = append(entries, entry{
+					kind:       toolEntry,
+					toolCallID: call.ID,
+					name:       call.Function.Name,
+					arguments:  call.Function.Arguments,
+					output:     output,
+					isError:    strings.HasPrefix(output, "Error:") || output == "Unknown tool",
+					done:       true,
+				})
+			}
+		}
+	}
+	return entries
 }
 
 type model struct {
@@ -75,8 +111,7 @@ type entry struct {
 }
 
 type completionMsg struct {
-	prompt string
-	err    error
+	err error
 }
 
 var (
@@ -219,10 +254,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.activity = ""
 		m.streamingMessage = -1
 		m.err = msg.err
-		if msg.err != nil {
-			m.input = []rune(msg.prompt)
-			m.cursor = len(m.input)
-		}
 		m.scroll = 0
 
 	case tea.PasteMsg:
@@ -272,7 +303,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			send := m.send
 			return m, tea.Batch(spinnerTick(m.spinnerID), func() tea.Msg {
 				_, err := send(prompt)
-				return completionMsg{prompt: prompt, err: err}
+				return completionMsg{err: err}
 			})
 		case "backspace":
 			if m.cursor > 0 {
