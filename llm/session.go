@@ -43,7 +43,11 @@ type SessionInfo struct {
 	FirstPrompt string
 }
 
-// BuildSessionDir returns ~/.pigo/sessions/<cwd> and creates ii
+func (i SessionInfo) String() string {
+	return fmt.Sprintf("%s  %s  %d turns  %s", i.ID, i.Created.Local().Format("2006-01-02 15:04"), i.Turns, i.FirstPrompt)
+}
+
+// BuildSessionDir returns ~/.pigo/sessions/<cwd> and creates it
 func BuildSessionDir(cwd string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -70,10 +74,6 @@ func (s *Session) ChangeModel(model string) {
 	s.add(entry{Type: "model_change", Model: model})
 }
 
-func (s *Session) Err() error {
-	return s.err
-}
-
 func (s *Session) Messages() []Message {
 	var messages []Message
 	for _, e := range s.entries {
@@ -82,6 +82,10 @@ func (s *Session) Messages() []Message {
 		}
 	}
 	return messages
+}
+
+func (s *Session) dir() string {
+	return filepath.Dir(s.path)
 }
 
 func (s *Session) Model() string {
@@ -216,3 +220,5 @@ func firstLine(text string, limit int) string {
 	}
 	return text
 }
+
+func FindSession(dir, id string) { /* TODO */ }

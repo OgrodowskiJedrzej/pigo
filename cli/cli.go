@@ -3,8 +3,10 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,17 +17,15 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func Run(models []string, modelName string, history []llm.Message, setModel func(string) error, send func(string, func(llm.AgentEvent)) (string, error)) {
+func Run(ctx context.Context, agent *llm.Agent) {
 	var program *tea.Program
-	m := initialModel(func(prompt string) (string, error) {
-		return send(prompt, func(event llm.AgentEvent) {
+	m := initialModel(func(prompt string) error {
+		return agent.Prompt(ctx, prompt, func(event llm.AgentEvent) {
 			program.Send(event)
 		})
 	})
-	m.modelName = modelName
-	m.models = models
-	m.setModel = setModel
-	for _, e := range historyEntries(history) {
+	m.agent = agent
+	for _, e := range historyEntries(agent.Messages()) {
 		m.addEntry(e)
 	}
 	program = tea.NewProgram(m)
@@ -69,10 +69,8 @@ func historyEntries(history []llm.Message) []entry {
 }
 
 type model struct {
-	modelName        string
-	models           []string
-	setModel         func(string) error
-	send             func(string) (string, error)
+	agent            *llm.Agent
+	send             func(string) error
 	entries          []entry
 	streamingMessage int
 	input            []rune
@@ -193,7 +191,7 @@ func (m model) pageSize() int {
 	return max(1, m.height-5)
 }
 
-func initialModel(send func(string) (string, error)) model {
+func initialModel(send func(string) error) model {
 	return model{send: send, width: 80, height: 24, streamingMessage: -1}
 }
 
@@ -286,15 +284,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if prompt == "/model" || strings.HasPrefix(prompt, "/model ") {
 				m.runModelCommand(strings.TrimSpace(strings.TrimPrefix(prompt, "/model")))
-				m.input = nil
-				m.cursor = 0
-				m.scroll = 0
+				m.resetInput()
+				return m, nil
+			}
+			if prompt == "/session" || strings.HasPrefix(prompt, "/session ") {
+				m.runSessionCommand(strings.TrimSpace(strings.TrimPrefix(prompt, "/session")))
+				m.resetInput()
 				return m, nil
 			}
 			m.addEntry(entry{kind: userEntry, text: prompt})
-			m.input = nil
-			m.cursor = 0
-			m.scroll = 0
+			m.resetInput()
 			m.err = nil
 			m.waiting = true
 			m.activity = "Thinking…"
@@ -302,17 +301,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.spinnerID++
 			send := m.send
 			return m, tea.Batch(spinnerTick(m.spinnerID), func() tea.Msg {
-				_, err := send(prompt)
-				return completionMsg{err: err}
+				return completionMsg{err: send(prompt)}
 			})
 		case "backspace":
 			if m.cursor > 0 {
-				m.input = append(m.input[:m.cursor-1], m.input[m.cursor:]...)
+				m.input = slices.Delete(m.input, m.cursor-1, m.cursor)
 				m.cursor--
 			}
 		case "delete":
 			if m.cursor < len(m.input) {
-				m.input = append(m.input[:m.cursor], m.input[m.cursor+1:]...)
+				m.input = slices.Delete(m.input, m.cursor, m.cursor+1)
 			}
 		case "left":
 			m.cursor = max(0, m.cursor-1)
@@ -330,11 +328,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) runModelCommand(arg string) {
+	ids := m.agent.ModelIDs()
 	if arg == "" {
 		var list []string
-		for i, id := range m.models {
+		for i, id := range ids {
 			marker := "  "
-			if id == m.modelName {
+			if id == m.agent.Model() {
 				marker = "* "
 			}
 			list = append(list, fmt.Sprintf("%s%d. %s", marker, i+1, id))
@@ -343,22 +342,75 @@ func (m *model) runModelCommand(arg string) {
 		return
 	}
 	id := arg
-	if n, err := strconv.Atoi(arg); err == nil && n >= 1 && n <= len(m.models) {
-		id = m.models[n-1]
+	if n, err := strconv.Atoi(arg); err == nil && n >= 1 && n <= len(ids) {
+		id = ids[n-1]
 	}
-	if err := m.setModel(id); err != nil {
+	if err := m.agent.SetModel(id); err != nil {
 		m.addEntry(entry{kind: errorEntry, text: "Error: " + err.Error()})
 		return
 	}
-	m.modelName = id
 	m.addEntry(entry{kind: systemEntry, text: "Model: " + id})
 }
 
+func (m *model) runSessionCommand(arg string) {
+	if arg == "new" {
+		m.agent.NewSession()
+		m.reloadView()
+		return
+	}
+	infos, err := m.agent.Sessions()
+	if err != nil {
+		m.addEntry(entry{kind: errorEntry, text: "Error: " + err.Error()})
+		return
+	}
+	if arg == "" {
+		if len(infos) == 0 {
+			m.addEntry(entry{kind: systemEntry, text: "No saved sessions"})
+			return
+		}
+		var list []string
+		for i, info := range infos {
+			marker := "  "
+			if info.ID == m.agent.Session.ID {
+				marker = "* "
+			}
+			list = append(list, fmt.Sprintf("%s%d. %s", marker, i+1, info))
+		}
+		m.addEntry(entry{kind: systemEntry, text: strings.Join(list, "\n")})
+		return
+	}
+	id := arg
+	if n, err := strconv.Atoi(arg); err == nil && n >= 1 && n <= len(infos) {
+		id = infos[n-1].ID
+	}
+	if err := m.agent.SwitchSession(id); err != nil {
+		m.addEntry(entry{kind: errorEntry, text: "Error: " + err.Error()})
+		return
+	}
+	m.reloadView()
+}
+
+func (m *model) reloadView() {
+	m.entries = nil
+	m.streamingMessage = -1
+	m.err = nil
+	for _, e := range historyEntries(m.agent.Messages()) {
+		m.addEntry(e)
+	}
+	m.scroll = 0
+	m.addEntry(entry{kind: systemEntry, text: fmt.Sprintf("Session: %s · model %s", m.agent.Session.ID, m.agent.Model())})
+}
+
 func (m *model) insertInput(text string) {
-	tail := append([]rune(nil), m.input[m.cursor:]...)
-	m.input = append(m.input[:m.cursor], []rune(text)...)
-	m.cursor = len(m.input)
-	m.input = append(m.input, tail...)
+	runes := []rune(text)
+	m.input = slices.Insert(m.input, m.cursor, runes...)
+	m.cursor += len(runes)
+}
+
+func (m *model) resetInput() {
+	m.input = nil
+	m.cursor = 0
+	m.scroll = 0
 }
 
 func (m model) View() tea.View {
@@ -406,7 +458,7 @@ func (m model) View() tea.View {
 	}
 	inputLine := ansi.Truncate("> "+string(m.input[inputStart:inputEnd]), max(1, m.width-2), "")
 	input := inputBox.Width(m.width).Render(inputLine)
-	header := ansi.Truncate(dimStyle.Render(" pi-go · "+m.modelName), m.width, "…")
+	header := ansi.Truncate(dimStyle.Render(" pi-go · "+m.agent.Model()), m.width, "…")
 	v := tea.NewView(header + "\n" + strings.Join(visible, "\n") + "\n" + input + "\n" + status)
 	if !m.waiting {
 		v.Cursor = tea.NewCursor(3+cursorCol, page+2)

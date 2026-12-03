@@ -5,6 +5,10 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"path/filepath"
 	"slices"
 	"time"
 )
@@ -48,6 +52,7 @@ func callTool(ctx context.Context, handlers map[string]ToolHandler, call ToolCal
 type Agent struct {
 	Client   *Client
 	Tools    map[string]ToolHandler
+	Models   map[string]map[string]any
 	MaxTurns int
 	Request  Request // Messages[0] is the system prompt
 	Session  *Session
@@ -59,7 +64,7 @@ func (a *Agent) Prompt(ctx context.Context, text string, emit func(AgentEvent)) 
 	}
 	a.Session.Append(Message{Role: "user", Content: text})
 
-	return errors.Join(a.run(ctx, emit), a.Session.Err())
+	return errors.Join(a.run(ctx, emit), a.Session.err)
 }
 
 func (a *Agent) run(ctx context.Context, emit func(AgentEvent)) error {
@@ -125,6 +130,64 @@ func (a *Agent) runTools(ctx context.Context, calls []ToolCall, emit func(AgentE
 		event.Duration = time.Since(started)
 		emit(event)
 	}
+}
+
+func (a *Agent) SetModel(id string) error {
+	params, ok := a.Models[id]
+	if !ok {
+		return fmt.Errorf("unknown model %q", id)
+	}
+	a.Request.Model = id
+	a.Request.Params = params
+	a.Session.ChangeModel(id)
+	return nil
+}
+
+func (a *Agent) Model() string {
+	return a.Request.Model
+}
+
+func (a *Agent) ModelIDs() []string {
+	return slices.Sorted(maps.Keys(a.Models))
+}
+
+func (a *Agent) Messages() []Message {
+	return a.Session.Messages()
+}
+
+func (a *Agent) Sessions() ([]SessionInfo, error) {
+	return ListSessions(a.Session.dir())
+}
+
+func (a *Agent) SwitchSession(id string) error {
+	if id == "" || filepath.Base(id) != id {
+		return fmt.Errorf("session %q not found", id)
+	}
+	s, err := LoadSession(filepath.Join(a.Session.dir(), id+".jsonl"))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("session %q not found", id)
+		}
+		return err
+	}
+	a.Session.Close()
+	a.Session = s
+	if params, ok := a.Models[s.Model()]; ok {
+		a.Request.Model = s.Model()
+		a.Request.Params = params
+	} else {
+		s.ChangeModel(a.Request.Model)
+	}
+	return nil
+}
+
+func (a *Agent) NewSession() {
+	a.Session.Close()
+	a.Session = NewSession(a.Session.dir(), a.Session.cwd, a.Request.Model)
+}
+
+func (a *Agent) Close() error {
+	return a.Session.Close()
 }
 
 // missingToolResults returns synthetic results for tool calls of the last

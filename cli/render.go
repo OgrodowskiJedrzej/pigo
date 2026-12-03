@@ -169,9 +169,7 @@ func renderTool(e entry, width int) []string {
 		for _, line := range output[:min(errorPreview, len(output))] {
 			result = append(result, redStyle.Render(line))
 		}
-		if len(output) > errorPreview {
-			result = append(result, dimStyle.Render(fmt.Sprintf("… +%d lines", len(output)-errorPreview)))
-		}
+		result = append(result, moreLines(len(output)-errorPreview)...)
 	case e.name == "edit":
 		var diff []string
 		for _, edit := range args.Edits {
@@ -183,24 +181,18 @@ func renderTool(e entry, width int) []string {
 			}
 		}
 		result = diff[:min(editPreview, len(diff))]
-		if len(diff) > editPreview {
-			result = append(result, dimStyle.Render(fmt.Sprintf("… +%d lines", len(diff)-editPreview)))
-		}
+		result = append(result, moreLines(len(diff)-editPreview)...)
 	case e.name == "write_file":
 		lines := splitLines(args.Content)
 		shown := min(writePreview, len(lines))
 		result = highlight(strings.Join(lines[:shown], "\n"), lexers.Match(args.Path))
-		if len(lines) > shown {
-			result = append(result, dimStyle.Render(fmt.Sprintf("… +%d lines", len(lines)-shown)))
-		}
+		result = append(result, moreLines(len(lines)-shown)...)
 	case e.name == "bash":
 		shown := min(bashPreview, len(output))
 		for _, line := range output[len(output)-shown:] {
 			result = append(result, expandTabs(line))
 		}
-		if len(output) > shown {
-			result = append(result, dimStyle.Render(fmt.Sprintf("… +%d lines", len(output)-shown)))
-		}
+		result = append(result, moreLines(len(output)-shown)...)
 		if len(result) == 0 {
 			result = []string{dimStyle.Render("(no output)")}
 		}
@@ -218,4 +210,11 @@ func renderTool(e entry, width int) []string {
 		out = append(out, prefix+ansi.Truncate(expandTabs(line), max(1, width-4), "…"))
 	}
 	return out
+}
+
+func moreLines(hidden int) []string {
+	if hidden <= 0 {
+		return nil
+	}
+	return []string{dimStyle.Render(fmt.Sprintf("… +%d lines", hidden))}
 }
