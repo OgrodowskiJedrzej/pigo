@@ -4,71 +4,84 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"maps"
-	"net/http"
 	"os"
-	"slices"
-	"time"
 
 	"github.com/OgrodowskiJedrzej/pigo/cli"
 	"github.com/OgrodowskiJedrzej/pigo/llm"
 	"github.com/OgrodowskiJedrzej/pigo/tools"
 )
 
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
+}
+
 func main() {
 	configPath := flag.String("config", ".pigo/config.json", "path to config file")
+	continueLast := flag.Bool("c", false, "continue the most recent session for this directory")
+	resumeID := flag.String("resume", "", "resume the session with this id")
+	listSessions := flag.Bool("sessions", false, "list sessions for this directory and exit")
 	flag.Parse()
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		fail(err)
+	}
+	dir, err := llm.BuildSessionDir(cwd)
+	if err != nil {
+		fail(err)
+	}
+	if *listSessions {
+		infos, err := llm.ListSessions(dir)
+		if err != nil {
+			fail(err)
+		}
+		for _, info := range infos {
+			fmt.Println(info)
+		}
+		return
+	}
 
 	cfg, err := loadConfig(*configPath)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		fail(err)
 	}
 
-	health := http.Client{Timeout: 2 * time.Second}
-	resp, err := health.Get(cfg.URL + "/health")
-	if err != nil || resp.StatusCode != http.StatusOK {
+	client := llm.NewClient(cfg.URL)
+	if err := client.Ping(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "model server not reachable at %s — start it with: mlx_lm.server --port 8080\n", cfg.URL)
 		os.Exit(1)
 	}
-	resp.Body.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	toolDefinitions, handlers := tools.All()
 
-	client := llm.NewClient(cfg.URL)
-
-	registered := []struct {
-		definition llm.Tool
-		handler    llm.ToolHandler
-	}{
-		{tools.ReadFileDefinition(), tools.ReadFile},
-		{tools.BashDefinition(), tools.Bash},
-		{tools.EditDefinition(), tools.Edit},
-		{tools.WriteFileDefinition(), tools.WriteFile},
+	agent := &llm.Agent{
+		Client:   client,
+		Tools:    handlers,
+		Models:   cfg.Models,
+		MaxTurns: cfg.MaxTurns,
+		Request:  llm.NewRequest(cfg.Model, cfg.Models[cfg.Model], toolDefinitions),
+		Session:  llm.NewSession(dir, cwd, cfg.Model),
 	}
-	var toolDefinitions []llm.Tool
-	handlers := map[string]llm.ToolHandler{}
-	for _, tool := range registered {
-		toolDefinitions = append(toolDefinitions, tool.definition)
-		handlers[tool.definition.Function.Name] = tool.handler
-	}
+	defer agent.Close()
 
-	request := llm.NewRequest(cfg.Model, cfg.Models[cfg.Model], toolDefinitions)
-	setModel := func(id string) error {
-		params, ok := cfg.Models[id]
-		if !ok {
-			return fmt.Errorf("unknown model %q", id)
+	id := *resumeID
+	if *continueLast {
+		infos, err := agent.Sessions()
+		if err != nil {
+			fail(err)
 		}
-		request.Model = id
-		request.Params = params
-		return nil
+		if len(infos) == 0 {
+			fmt.Fprintln(os.Stderr, "no previous session, starting a new one")
+		} else {
+			id = infos[0].ID
+		}
 	}
-	cli.Run(slices.Sorted(maps.Keys(cfg.Models)), cfg.Model, setModel, func(prompt string, emit func(llm.AgentEvent)) (string, error) {
-		request.Messages = append(request.Messages, llm.Message{
-			Role:    "user",
-			Content: prompt,
-		})
-		return llm.Run(ctx, &request, client, handlers, cfg.MaxTurns, emit)
-	})
+	if id != "" {
+		if err := agent.SwitchSession(id); err != nil {
+			fail(err)
+		}
+	}
+
+	cli.Run(context.Background(), agent)
 }

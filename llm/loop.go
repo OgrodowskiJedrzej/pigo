@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
+	"path/filepath"
 	"slices"
 	"time"
 )
@@ -45,71 +49,166 @@ func callTool(ctx context.Context, handlers map[string]ToolHandler, call ToolCal
 	return output, false
 }
 
-func Run(ctx context.Context, request *Request, client *Client, handlers map[string]ToolHandler, maxTurns int, emit func(AgentEvent)) (string, error) {
-	if emit == nil {
-		emit = func(AgentEvent) {}
+type Agent struct {
+	Client   *Client
+	Tools    map[string]ToolHandler
+	Models   map[string]map[string]any
+	MaxTurns int
+	Request  Request // Messages[0] is the system prompt
+	Session  *Session
+}
+
+func (a *Agent) Prompt(ctx context.Context, text string, emit func(AgentEvent)) error {
+	for _, m := range missingToolResults(a.Session.Messages()) {
+		a.Session.Append(m)
 	}
-	for range maxTurns {
-		if err := ctx.Err(); err != nil {
-			return "", err
+	a.Session.Append(Message{Role: "user", Content: text})
+
+	return errors.Join(a.run(ctx, emit), a.Session.err)
+}
+
+func (a *Agent) run(ctx context.Context, emit func(AgentEvent)) error {
+	for range a.MaxTurns {
+		calls, err := a.reply(ctx, emit)
+		if err != nil || len(calls) == 0 {
+			return err
 		}
+		a.runTools(ctx, calls, emit)
+	}
+	return errors.New("model request limit reached")
+}
 
-		emit(AgentEvent{Type: "message_start"})
-		response, err := client.Send(
-			ctx,
-			*request,
-			func(delta string) { emit(AgentEvent{Type: "text_delta", Delta: delta}) },
-		)
-		if err != nil {
-			return "", err
-		}
-		message := response.Message
+// reply sends one request and records the assistant message.
+// It returns no calls when the model made none or was truncated.
+func (a *Agent) reply(ctx context.Context, emit func(AgentEvent)) (calls []ToolCall, err error) {
+	request := a.Request
+	request.Messages = append([]Message{a.Request.Messages[0]}, a.Session.Messages()...)
 
-		// invalid JSON can break the next request
-		calls := slices.Clone(message.ToolCalls)
-		for i, call := range message.ToolCalls {
-			if !validArguments(call.Function.Arguments) {
-				message.ToolCalls[i].Function.Arguments = "{}"
-			}
-		}
-		request.Messages = append(request.Messages, message)
+	emit(AgentEvent{Type: "message_start"})
+	response, err := a.Client.Send(
+		ctx,
+		request,
+		func(delta string) { emit(AgentEvent{Type: "text_delta", Delta: delta}) },
+	)
+	if err != nil {
+		return nil, err
+	}
+	message := response.Message
 
-		if response.FinishReason == "length" {
-			note := "\n\n[response truncated: max_tokens]"
-			emit(AgentEvent{Type: "text_delta", Delta: note})
-			return message.Content + note, nil
-		}
-		if len(calls) == 0 {
-			return message.Content, nil
-		}
-
-		for _, call := range calls {
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-			event := AgentEvent{
-				Type:       "tool_execution_start",
-				ToolCallID: call.ID,
-				Name:       call.Function.Name,
-				Arguments:  call.Function.Arguments,
-			}
-			emit(event)
-			started := time.Now()
-
-			output, isError := callTool(ctx, handlers, call)
-
-			request.Messages = append(request.Messages, Message{
-				Role:       "tool",
-				Content:    output,
-				ToolCallID: call.ID,
-			})
-
-			event.Type = "tool_execution_end"
-			event.Output = output
-			event.IsError = isError
-			event.Duration = time.Since(started)
-			emit(event)
+	// invalid JSON can break the next request
+	calls = slices.Clone(message.ToolCalls)
+	for i, call := range message.ToolCalls {
+		if !validArguments(call.Function.Arguments) {
+			message.ToolCalls[i].Function.Arguments = "{}"
 		}
 	}
-	return "", fmt.Errorf("model request limit reached")
+	a.Session.Append(message)
+	if response.FinishReason == "length" {
+		emit(AgentEvent{Type: "text_delta", Delta: "\n\n[response truncated: max_tokens]"})
+		return nil, nil
+	}
+	return calls, nil
+}
+
+func (a *Agent) runTools(ctx context.Context, calls []ToolCall, emit func(AgentEvent)) {
+	for _, call := range calls {
+		event := AgentEvent{
+			Type:       "tool_execution_start",
+			ToolCallID: call.ID,
+			Name:       call.Function.Name,
+			Arguments:  call.Function.Arguments,
+		}
+		emit(event)
+		started := time.Now()
+
+		output, isError := callTool(ctx, a.Tools, call)
+		a.Session.Append(Message{Role: "tool", Content: output, ToolCallID: call.ID})
+
+		event.Type = "tool_execution_end"
+		event.Output = output
+		event.IsError = isError
+		event.Duration = time.Since(started)
+		emit(event)
+	}
+}
+
+func (a *Agent) SetModel(id string) error {
+	params, ok := a.Models[id]
+	if !ok {
+		return fmt.Errorf("unknown model %q", id)
+	}
+	a.Request.Model = id
+	a.Request.Params = params
+	a.Session.ChangeModel(id)
+	return nil
+}
+
+func (a *Agent) Model() string {
+	return a.Request.Model
+}
+
+func (a *Agent) ModelIDs() []string {
+	return slices.Sorted(maps.Keys(a.Models))
+}
+
+func (a *Agent) Messages() []Message {
+	return a.Session.Messages()
+}
+
+func (a *Agent) Sessions() ([]SessionInfo, error) {
+	return ListSessions(a.Session.dir())
+}
+
+func (a *Agent) SwitchSession(id string) error {
+	if id == "" || filepath.Base(id) != id {
+		return fmt.Errorf("session %q not found", id)
+	}
+	s, err := LoadSession(filepath.Join(a.Session.dir(), id+".jsonl"))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("session %q not found", id)
+		}
+		return err
+	}
+	a.Session.Close()
+	a.Session = s
+	if params, ok := a.Models[s.Model()]; ok {
+		a.Request.Model = s.Model()
+		a.Request.Params = params
+	} else {
+		s.ChangeModel(a.Request.Model)
+	}
+	return nil
+}
+
+func (a *Agent) NewSession() {
+	a.Session.Close()
+	a.Session = NewSession(a.Session.dir(), a.Session.cwd, a.Request.Model)
+}
+
+func (a *Agent) Close() error {
+	return a.Session.Close()
+}
+
+// missingToolResults returns synthetic results for tool calls of the last
+// assistant message that have no tool message after it.
+// Tool results are appended in call order, so answered calls form a prefix.
+func missingToolResults(messages []Message) []Message {
+	answered := 0
+	for answered < len(messages) && messages[len(messages)-1-answered].Role == "tool" {
+		answered++
+	}
+	last := len(messages) - 1 - answered
+	if last < 0 || messages[last].Role != "assistant" {
+		return nil
+	}
+	calls := messages[last].ToolCalls
+	if answered > len(calls) {
+		return nil
+	}
+	var missing []Message
+	for _, call := range calls[answered:] {
+		missing = append(missing, Message{Role: "tool", ToolCallID: call.ID, Content: "[interrupted]"})
+	}
+	return missing
 }

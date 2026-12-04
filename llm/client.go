@@ -12,17 +12,18 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 )
 
 type Client struct {
-	http    *http.Client
-	address string
+	http *http.Client
+	url  string
 }
 
 func NewClient(url string) *Client {
 	return &Client{
-		http:    &http.Client{},
-		address: url + "/v1/chat/completions",
+		http: &http.Client{},
+		url:  url,
 	}
 }
 
@@ -32,7 +33,7 @@ func (c *Client) Send(ctx context.Context, request Request, emit func(string)) (
 		return Response{}, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.address, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return Response{}, err
 	}
@@ -145,4 +146,22 @@ func readSSEData(reader *bufio.Reader) (string, error) {
 			data = append(data, strings.TrimPrefix(value, " "))
 		}
 	}
+}
+
+func (c *Client) Ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/health", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("health check returned %s", resp.Status)
+	}
+	return nil
 }
