@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -19,12 +20,13 @@ import (
 
 func Run(ctx context.Context, agent *llm.Agent) {
 	var program *tea.Program
-	m := initialModel(func(prompt string) error {
+	m := initialModel(func(ctx context.Context, prompt string) error {
 		return agent.Prompt(ctx, prompt, func(event llm.AgentEvent) {
 			program.Send(event)
 		})
 	})
 	m.agent = agent
+	m.ctx = ctx
 	for _, e := range historyEntries(agent.Messages()) {
 		m.addEntry(e)
 	}
@@ -70,7 +72,9 @@ func historyEntries(history []llm.Message) []entry {
 
 type model struct {
 	agent            *llm.Agent
-	send             func(string) error
+	ctx              context.Context
+	send             func(context.Context, string) error
+	cancel           context.CancelFunc
 	entries          []entry
 	streamingMessage int
 	input            []rune
@@ -191,7 +195,7 @@ func (m model) pageSize() int {
 	return max(1, m.height-5)
 }
 
-func initialModel(send func(string) error) model {
+func initialModel(send func(context.Context, string) error) model {
 	return model{send: send, width: 80, height: 24, streamingMessage: -1}
 }
 
@@ -251,7 +255,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.waiting = false
 		m.activity = ""
 		m.streamingMessage = -1
+		if m.cancel != nil {
+			m.cancel()
+			m.cancel = nil
+		}
 		m.err = msg.err
+		if errors.Is(msg.err, context.Canceled) {
+			m.err = nil
+			m.addEntry(entry{kind: systemEntry, text: "Przerwano"})
+		}
 		m.scroll = 0
 
 	case tea.PasteMsg:
@@ -261,8 +273,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		switch msg.String() {
-		case "ctrl+c", "esc":
+		case "ctrl+c":
 			return m, tea.Quit
+		case "esc":
+			if m.waiting && m.cancel != nil {
+				m.cancel()
+			}
+			return m, nil
 		case "pgup", "ctrl+u":
 			lines := m.transcript()
 			page := m.pageSize()
@@ -299,9 +316,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.activity = "Thinking…"
 			m.spinnerFrame = 0
 			m.spinnerID++
+			ctx, cancel := context.WithCancel(m.ctx)
+			m.cancel = cancel
 			send := m.send
 			return m, tea.Batch(spinnerTick(m.spinnerID), func() tea.Msg {
-				return completionMsg{err: send(prompt)}
+				return completionMsg{err: send(ctx, prompt)}
 			})
 		case "backspace":
 			if m.cursor > 0 {
@@ -425,7 +444,7 @@ func (m model) View() tea.View {
 
 	status := dimStyle.Render("Enter: wyślij · PgUp/PgDn: historia · Ctrl+C: wyjdź")
 	if m.waiting {
-		status = dimStyle.Render(fmt.Sprintf("%c %s", spinnerFrames[m.spinnerFrame], m.activity))
+		status = dimStyle.Render(fmt.Sprintf("%c %s · Esc: przerwij", spinnerFrames[m.spinnerFrame], m.activity))
 	} else if m.err != nil {
 		status = redStyle.Render(fmt.Sprintf("Błąd: %v", m.err))
 	}

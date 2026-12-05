@@ -83,6 +83,9 @@ func (a *Agent) run(ctx context.Context, emit func(AgentEvent)) error {
 			return err
 		}
 		a.runTools(ctx, calls, emit)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	return errors.New("model request limit reached")
 }
@@ -100,6 +103,9 @@ func (a *Agent) reply(ctx context.Context, emit func(AgentEvent)) (calls []ToolC
 		func(delta string) { emit(AgentEvent{Type: TextDelta, Delta: delta}) },
 	)
 	if err != nil {
+		if ctx.Err() != nil {
+			a.Session.Append(Message{Role: "assistant", Content: "[interrupted]"})
+		}
 		return nil, err
 	}
 	message := response.Message
@@ -121,6 +127,9 @@ func (a *Agent) reply(ctx context.Context, emit func(AgentEvent)) (calls []ToolC
 
 func (a *Agent) runTools(ctx context.Context, calls []ToolCall, emit func(AgentEvent)) {
 	for _, call := range calls {
+		if ctx.Err() != nil {
+			return
+		}
 		event := AgentEvent{
 			Type:       ToolExecutionStart,
 			ToolCallID: call.ID,
