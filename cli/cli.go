@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/OgrodowskiJedrzej/pigo/llm"
@@ -42,6 +42,7 @@ func Run(ctx context.Context, agent *llm.Agent) {
 	}
 	m.agent = agent
 	m.ctx = ctx
+	m.input.SetSuggestions(commandSuggestions(agent.ModelIDs()))
 	for _, e := range historyEntries(agent.Messages()) {
 		m.addEntry(e)
 	}
@@ -50,6 +51,14 @@ func Run(ctx context.Context, agent *llm.Agent) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func commandSuggestions(modelIDs []string) []string {
+	suggestions := []string{"/model", "/session"}
+	for _, id := range modelIDs {
+		suggestions = append(suggestions, "/model "+id)
+	}
+	return suggestions
 }
 
 func bashCommand(arguments string) string {
@@ -102,8 +111,7 @@ type model struct {
 	cancel           context.CancelFunc
 	entries          []entry
 	streamingMessage int
-	input            []rune
-	cursor           int
+	input            textinput.Model
 	width            int
 	height           int
 	scroll           int
@@ -227,7 +235,17 @@ func (m model) pageSize() int {
 }
 
 func initialModel(send func(context.Context, string) error) model {
-	return model{send: send, width: 80, height: 24, streamingMessage: -1}
+	input := textinput.New()
+	input.ShowSuggestions = true
+	input.SetVirtualCursor(false)
+	styles := input.Styles()
+	styles.Focused.Prompt = lipgloss.NewStyle()
+	input.SetStyles(styles)
+	// terminal paste arrives as tea.PasteMsg; ctrl+v would read the clipboard instead
+	input.KeyMap.Paste.SetEnabled(false)
+	input.SetWidth(75)
+	input.Focus()
+	return model{send: send, input: input, width: 80, height: 24, streamingMessage: -1}
 }
 
 func (m model) Init() tea.Cmd {
@@ -245,6 +263,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = max(4, msg.Width)
 		m.height = max(6, msg.Height)
+		m.input.SetWidth(max(1, m.width-5))
 		for i := range m.entries {
 			m.entries[i].render(m.width)
 		}
@@ -304,7 +323,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.PasteMsg:
 		if !m.waiting {
-			m.insertInput(strings.Join(strings.Fields(msg.Content), " "))
+			text := []rune(strings.Join(strings.Fields(msg.Content), " "))
+			value := []rune(m.input.Value())
+			pos := m.input.Position()
+			m.input.SetValue(string(value[:pos]) + string(text) + string(value[pos:]))
+			m.input.SetCursor(pos + len(text))
 		}
 
 	case tea.KeyPressMsg:
@@ -343,9 +366,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
-		switch msg.String() {
-		case "enter":
-			prompt := strings.TrimSpace(string(m.input))
+		if msg.String() == "enter" {
+			if s := m.input.CurrentSuggestion(); s != "" && s != m.input.Value() {
+				if !strings.HasPrefix(s, "/model ") {
+					m.input.SetValue(s + " ")
+					m.input.CursorEnd()
+					return m, nil
+				}
+				m.input.SetValue(s)
+			}
+			prompt := strings.TrimSpace(m.input.Value())
 			if prompt == "" {
 				return m, nil
 			}
@@ -372,26 +402,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(spinnerTick(m.spinnerID), func() tea.Msg {
 				return completionMsg{err: send(ctx, prompt)}
 			})
-		case "backspace":
-			if m.cursor > 0 {
-				m.input = slices.Delete(m.input, m.cursor-1, m.cursor)
-				m.cursor--
-			}
-		case "delete":
-			if m.cursor < len(m.input) {
-				m.input = slices.Delete(m.input, m.cursor, m.cursor+1)
-			}
-		case "left":
-			m.cursor = max(0, m.cursor-1)
-		case "right":
-			m.cursor = min(len(m.input), m.cursor+1)
-		case "home", "ctrl+a":
-			m.cursor = 0
-		case "end", "ctrl+e":
-			m.cursor = len(m.input)
-		default:
-			m.insertInput(msg.Key().Text)
 		}
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(msg)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -470,15 +484,8 @@ func (m *model) reloadView() {
 	m.addEntry(entry{kind: systemEntry, text: fmt.Sprintf("Session: %s · model %s", m.agent.Session.ID, m.agent.Model())})
 }
 
-func (m *model) insertInput(text string) {
-	runes := []rune(text)
-	m.input = slices.Insert(m.input, m.cursor, runes...)
-	m.cursor += len(runes)
-}
-
 func (m *model) resetInput() {
-	m.input = nil
-	m.cursor = 0
+	m.input.SetValue("")
 	m.scroll = 0
 }
 
@@ -490,6 +497,21 @@ func (m model) View() tea.View {
 	visible := append([]string(nil), lines[start:end]...)
 	for len(visible) < page {
 		visible = append(visible, "")
+	}
+	if matched := m.input.MatchedSuggestions(); !(len(matched) == 1 && matched[0] == m.input.Value()) {
+		n := min(len(matched), 5, page)
+		selected := m.input.CurrentSuggestionIndex()
+		first := min(max(0, selected-n/2), len(matched)-n)
+		// suggestions sit right above the input box, so they take their lines from the transcript
+		visible = visible[n:]
+		for i := first; i < first+n; i++ {
+			line := ansi.Truncate("  "+matched[i], m.width, "…")
+			if i == selected {
+				visible = append(visible, userStyle.Width(m.width).Render(line))
+			} else {
+				visible = append(visible, dimStyle.Render(line))
+			}
+		}
 	}
 
 	status := dimStyle.Render("Enter: wyślij · PgUp/PgDn: historia · Ctrl+C: wyjdź")
@@ -514,37 +536,11 @@ func (m model) View() tea.View {
 		status = strings.Join(confirmLines, "\n")
 	}
 
-	textWidth := max(1, m.width-5)
-	atCursor, inputEnd := 1, m.cursor
-	if m.cursor < len(m.input) {
-		atCursor = ansi.StringWidth(string(m.input[m.cursor]))
-		inputEnd++
-	}
-	inputStart, used := m.cursor, atCursor
-	cursorCol := 0
-	for inputStart > 0 {
-		w := ansi.StringWidth(string(m.input[inputStart-1]))
-		if used+w > textWidth {
-			break
-		}
-		used += w
-		cursorCol += w
-		inputStart--
-	}
-	for inputEnd < len(m.input) {
-		w := ansi.StringWidth(string(m.input[inputEnd]))
-		if used+w > textWidth {
-			break
-		}
-		used += w
-		inputEnd++
-	}
-	inputLine := ansi.Truncate("> "+string(m.input[inputStart:inputEnd]), max(1, m.width-2), "")
-	input := inputBox.Width(m.width).Render(inputLine)
+	input := inputBox.Width(m.width).Render(ansi.Truncate(m.input.View(), max(1, m.width-2), ""))
 	header := ansi.Truncate(dimStyle.Render(" pi-go · "+m.agent.Model()), m.width, "…")
 	v := tea.NewView(header + "\n" + strings.Join(visible, "\n") + "\n" + input + "\n" + status)
 	if !m.waiting {
-		v.Cursor = tea.NewCursor(3+cursorCol, page+2)
+		v.Cursor = tea.NewCursor(1+m.input.Cursor().X, page+2)
 	}
 	v.AltScreen = true
 	return v
