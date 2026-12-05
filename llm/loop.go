@@ -16,7 +16,7 @@ import (
 type ToolHandler func(context.Context, jsontext.Value) (string, error)
 
 type AgentEvent struct {
-	Type       string
+	Type       EventType
 	Delta      string
 	ToolCallID string
 	Name       string
@@ -25,6 +25,15 @@ type AgentEvent struct {
 	IsError    bool
 	Duration   time.Duration
 }
+
+type EventType string
+
+const (
+	MessageStart       EventType = "message_start"
+	TextDelta          EventType = "text_delta"
+	ToolExecutionStart EventType = "tool_execution_start"
+	ToolExecutionEnd   EventType = "tool_execution_end"
+)
 
 func validArguments(arguments string) bool {
 	var object map[string]jsontext.Value
@@ -84,11 +93,11 @@ func (a *Agent) reply(ctx context.Context, emit func(AgentEvent)) (calls []ToolC
 	request := a.Request
 	request.Messages = append([]Message{a.Request.Messages[0]}, a.Session.Messages()...)
 
-	emit(AgentEvent{Type: "message_start"})
+	emit(AgentEvent{Type: MessageStart})
 	response, err := a.Client.Send(
 		ctx,
 		request,
-		func(delta string) { emit(AgentEvent{Type: "text_delta", Delta: delta}) },
+		func(delta string) { emit(AgentEvent{Type: TextDelta, Delta: delta}) },
 	)
 	if err != nil {
 		return nil, err
@@ -104,7 +113,7 @@ func (a *Agent) reply(ctx context.Context, emit func(AgentEvent)) (calls []ToolC
 	}
 	a.Session.Append(message)
 	if response.FinishReason == "length" {
-		emit(AgentEvent{Type: "text_delta", Delta: "\n\n[response truncated: max_tokens]"})
+		emit(AgentEvent{Type: TextDelta, Delta: "\n\n[response truncated: max_tokens]"})
 		return nil, nil
 	}
 	return calls, nil
@@ -113,7 +122,7 @@ func (a *Agent) reply(ctx context.Context, emit func(AgentEvent)) (calls []ToolC
 func (a *Agent) runTools(ctx context.Context, calls []ToolCall, emit func(AgentEvent)) {
 	for _, call := range calls {
 		event := AgentEvent{
-			Type:       "tool_execution_start",
+			Type:       ToolExecutionStart,
 			ToolCallID: call.ID,
 			Name:       call.Function.Name,
 			Arguments:  call.Function.Arguments,
@@ -124,7 +133,7 @@ func (a *Agent) runTools(ctx context.Context, calls []ToolCall, emit func(AgentE
 		output, isError := callTool(ctx, a.Tools, call)
 		a.Session.Append(Message{Role: "tool", Content: output, ToolCallID: call.ID})
 
-		event.Type = "tool_execution_end"
+		event.Type = ToolExecutionEnd
 		event.Output = output
 		event.IsError = isError
 		event.Duration = time.Since(started)

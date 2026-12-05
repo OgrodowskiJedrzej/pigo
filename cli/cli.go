@@ -217,10 +217,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case llm.AgentEvent:
 		switch msg.Type {
-		case "message_start":
+		case llm.MessageStart:
 			m.streamingMessage = -1
 			m.activity = "Thinking…"
-		case "text_delta":
+		case llm.TextDelta:
 			m.activity = "Generating response…"
 			if m.streamingMessage < 0 {
 				m.streamingMessage = m.addEntry(entry{kind: assistantEntry})
@@ -228,11 +228,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			e := &m.entries[m.streamingMessage]
 			e.text += msg.Delta
 			e.render(m.width)
-		case "tool_execution_start":
+		case llm.ToolExecutionStart:
 			m.streamingMessage = -1
 			m.activity = toolActivity(msg.Name)
 			m.addEntry(entry{kind: toolEntry, toolCallID: msg.ToolCallID, name: msg.Name, arguments: msg.Arguments})
-		case "tool_execution_end":
+		case llm.ToolExecutionEnd:
 			for i := len(m.entries) - 1; i >= 0; i-- {
 				e := &m.entries[i]
 				if e.kind == toolEntry && e.toolCallID == msg.ToolCallID {
