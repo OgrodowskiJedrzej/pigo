@@ -2,8 +2,11 @@ package main
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 type Config struct {
@@ -11,6 +14,33 @@ type Config struct {
 	Model    string                    `json:"model"`
 	MaxTurns int                       `json:"maxTurns"`
 	Models   map[string]map[string]any `json:"models"`
+}
+
+func configPath(flagValue, cwd string) (string, error) {
+	if flagValue != "" {
+		return flagValue, nil
+	}
+	local := filepath.Join(cwd, ".pigo", "config.json")
+	if ok, err := exists(local); ok || err != nil {
+		return local, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	global := filepath.Join(home, ".pigo", "config.json")
+	if ok, err := exists(global); ok || err != nil {
+		return global, err
+	}
+	return "", fmt.Errorf("no config found (checked %s and %s)", local, global)
+}
+
+func exists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func loadConfig(path string) (Config, error) {

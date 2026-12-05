@@ -17,7 +17,7 @@ func fail(err error) {
 }
 
 func main() {
-	configPath := flag.String("config", ".pigo/config.json", "path to config file")
+	configFlag := flag.String("config", "", "path to config file (default: ./.pigo/config.json, then ~/.pigo/config.json)")
 	continueLast := flag.Bool("c", false, "continue the most recent session for this directory")
 	resumeID := flag.String("resume", "", "resume the session with this id")
 	listSessions := flag.Bool("sessions", false, "list sessions for this directory and exit")
@@ -42,7 +42,11 @@ func main() {
 		return
 	}
 
-	cfg, err := loadConfig(*configPath)
+	path, err := configPath(*configFlag, cwd)
+	if err != nil {
+		fail(err)
+	}
+	cfg, err := loadConfig(path)
 	if err != nil {
 		fail(err)
 	}
@@ -60,7 +64,7 @@ func main() {
 		Tools:    handlers,
 		Models:   cfg.Models,
 		MaxTurns: cfg.MaxTurns,
-		Request:  llm.NewRequest(cfg.Model, cfg.Models[cfg.Model], toolDefinitions),
+		Request:  llm.NewRequest(cfg.Model, cfg.Models[cfg.Model], toolDefinitions, llm.SystemPrompt(cwd)),
 		Session:  llm.NewSession(dir, cwd, cfg.Model),
 	}
 	defer agent.Close()
