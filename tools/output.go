@@ -2,7 +2,7 @@ package tools
 
 import "strings"
 
-const bashOutputLimit = 64 * 1024
+const bashOutputLimit = 16 * 1024
 
 type outputBuffer struct {
 	data    [bashOutputLimit]byte
