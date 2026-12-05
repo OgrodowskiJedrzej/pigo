@@ -72,8 +72,7 @@ func TestEnterOnCommandSuggestionCompletesWithoutRunning(t *testing.T) {
 
 func TestSelectingModelSuggestionSwitchesModel(t *testing.T) {
 	for name, keys := range map[string][]tea.KeyPressMsg{
-		"down then enter": {down, enter},
-		"tab then enter":  {down, tab, enter},
+		"tab then enter": {down, tab, enter},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := press(typeText(testModel(t), "/model "), keys...)
@@ -84,6 +83,28 @@ func TestSelectingModelSuggestionSwitchesModel(t *testing.T) {
 				t.Errorf("input not reset: %q", got)
 			}
 		})
+	}
+}
+
+func TestEnterOnBareModelCommandListsModels(t *testing.T) {
+	for _, text := range []string{"/model ", "/model"} {
+		t.Run(text, func(t *testing.T) {
+			m := press(typeText(testModel(t), text), enter)
+			if got := m.agent.Model(); got != "alpha" {
+				t.Errorf("model = %q, want alpha", got)
+			}
+			if len(m.entries) != 1 || m.entries[0].kind != systemEntry ||
+				!strings.Contains(m.entries[0].text, "alpha") || !strings.Contains(m.entries[0].text, "beta") {
+				t.Errorf("model list not shown: %+v", m.entries)
+			}
+		})
+	}
+}
+
+func TestEnterOnPartialModelNameAcceptsSuggestion(t *testing.T) {
+	m := press(typeText(testModel(t), "/model b"), enter)
+	if got := m.agent.Model(); got != "beta" {
+		t.Errorf("model = %q, want beta", got)
 	}
 }
 

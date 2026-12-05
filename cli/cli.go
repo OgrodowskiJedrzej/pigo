@@ -367,7 +367,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		if msg.String() == "enter" {
-			if s := m.input.CurrentSuggestion(); s != "" && s != m.input.Value() {
+			// a bare "/model" lists models instead of accepting the first model suggestion
+			if s := m.input.CurrentSuggestion(); s != "" && s != m.input.Value() && strings.TrimSpace(m.input.Value()) != "/model" {
 				if !strings.HasPrefix(s, "/model ") {
 					m.input.SetValue(s + " ")
 					m.input.CursorEnd()
