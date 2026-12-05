@@ -10,10 +10,11 @@ import (
 )
 
 type Config struct {
-	URL      string                    `json:"url"`
-	Model    string                    `json:"model"`
-	MaxTurns int                       `json:"maxTurns"`
-	Models   map[string]map[string]any `json:"models"`
+	URL           string                    `json:"url"`
+	Model         string                    `json:"model"`
+	MaxTurns      int                       `json:"maxTurns"`
+	Models        map[string]map[string]any `json:"models"`
+	ContextWindow int                       `json:"contextWindow"`
 }
 
 func configPath(flagValue, cwd string) (string, error) {

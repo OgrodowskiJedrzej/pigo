@@ -1,11 +1,12 @@
 package llm
 
 type Request struct {
-	Model    string         `json:"model"`
-	Messages []Message      `json:"messages"`
-	Tools    []Tool         `json:"tools,omitempty"`
-	Stream   bool           `json:"stream"`
-	Params   map[string]any `json:",embed"`
+	Model         string         `json:"model"`
+	Messages      []Message      `json:"messages"`
+	Tools         []Tool         `json:"tools,omitempty"`
+	Stream        bool           `json:"stream"`
+	Params        map[string]any `json:",embed"`
+	StreamOptions map[string]any `json:"stream_options,omitempty"`
 }
 
 type Message struct {
@@ -40,4 +41,5 @@ type FunctionCall struct {
 type Response struct {
 	Message      Message
 	FinishReason string
+	Usage        int
 }

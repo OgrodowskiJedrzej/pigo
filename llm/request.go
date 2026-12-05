@@ -46,9 +46,10 @@ func NewRequest(model string, params map[string]any, tools []Tool, system string
 				Content: system,
 			},
 		},
-		Tools:  tools,
-		Stream: true,
-		Params: params,
+		Tools:         tools,
+		Stream:        true,
+		Params:        params,
+		StreamOptions: map[string]any{"include_usage": true},
 	}
 
 	return request
