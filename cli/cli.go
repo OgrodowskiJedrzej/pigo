@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/OgrodowskiJedrzej/pigo/llm"
+	"github.com/OgrodowskiJedrzej/pigo/tools"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -25,6 +27,19 @@ func Run(ctx context.Context, agent *llm.Agent) {
 			program.Send(event)
 		})
 	})
+	agent.Confirm = func(ctx context.Context, call llm.ToolCall) bool {
+		if !tools.NeedsConfirmation(call.Function.Name, call.Function.Arguments) {
+			return true
+		}
+		reply := make(chan bool, 1)
+		program.Send(confirmMsg{command: bashCommand(call.Function.Arguments), reply: reply})
+		select {
+		case ok := <-reply:
+			return ok
+		case <-ctx.Done():
+			return false
+		}
+	}
 	m.agent = agent
 	m.ctx = ctx
 	for _, e := range historyEntries(agent.Messages()) {
@@ -35,6 +50,16 @@ func Run(ctx context.Context, agent *llm.Agent) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func bashCommand(arguments string) string {
+	var args struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal([]byte(arguments), &args, json.MatchCaseInsensitiveNames(true)) != nil || args.Command == "" {
+		return arguments
+	}
+	return args.Command
 }
 
 func historyEntries(history []llm.Message) []entry {
@@ -83,6 +108,7 @@ type model struct {
 	height           int
 	scroll           int
 	waiting          bool
+	confirm          *confirmMsg
 	activity         string
 	spinnerFrame     int
 	spinnerID        int
@@ -114,6 +140,11 @@ type entry struct {
 
 type completionMsg struct {
 	err error
+}
+
+type confirmMsg struct {
+	command string
+	reply   chan bool
 }
 
 var (
@@ -251,8 +282,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.activity = "Thinking…"
 		}
 
+	case confirmMsg:
+		m.confirm = &msg
+		m.activity = "Czeka na potwierdzenie"
+
 	case completionMsg:
 		m.waiting = false
+		m.confirm = nil
 		m.activity = ""
 		m.streamingMessage = -1
 		if m.cancel != nil {
@@ -278,6 +314,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "esc":
 			if m.waiting && m.cancel != nil {
 				m.cancel()
+				m.confirm = nil
 			}
 			return m, nil
 		case "pgup", "ctrl+u":
@@ -287,6 +324,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "pgdown", "ctrl+d":
 			m.scroll = max(0, m.scroll-m.pageSize())
+			return m, nil
+		}
+		if m.confirm != nil {
+			switch msg.String() {
+			case "y":
+				m.confirm.reply <- true
+				m.confirm = nil
+				m.activity = toolActivity("bash")
+			case "n":
+				m.confirm.reply <- false
+				m.confirm = nil
+				m.activity = "Thinking…"
+			}
 			return m, nil
 		}
 		if m.waiting {
@@ -449,6 +499,20 @@ func (m model) View() tea.View {
 		status = redStyle.Render(fmt.Sprintf("Błąd: %v", m.err))
 	}
 	status = ansi.Truncate(strings.ReplaceAll(status, "\n", " "), m.width, "…")
+	if m.confirm != nil {
+		commandLines := strings.Split(m.confirm.command, "\n")
+		if len(commandLines) > 3 {
+			commandLines = append(commandLines[:3], "…")
+		}
+		var confirmLines []string
+		for _, line := range commandLines {
+			confirmLines = append(confirmLines, ansi.Truncate("$ "+line, m.width, "…"))
+		}
+		confirmLines = append(confirmLines, ansi.Truncate(redStyle.Render("Uruchomić? [y/n]")+dimStyle.Render(" · Esc: przerwij"), m.width, "…"))
+		// the confirmation replaces the one-line status, so it takes its extra lines from the transcript
+		visible = visible[min(len(confirmLines)-1, len(visible)-1):]
+		status = strings.Join(confirmLines, "\n")
+	}
 
 	textWidth := max(1, m.width-5)
 	atCursor, inputEnd := 1, m.cursor

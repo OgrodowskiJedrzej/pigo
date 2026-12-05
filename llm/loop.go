@@ -65,6 +65,7 @@ type Agent struct {
 	MaxTurns int
 	Request  Request // Messages[0] is the system prompt
 	Session  *Session
+	Confirm  func(ctx context.Context, call ToolCall) bool
 }
 
 func (a *Agent) Prompt(ctx context.Context, text string, emit func(AgentEvent)) error {
@@ -139,7 +140,16 @@ func (a *Agent) runTools(ctx context.Context, calls []ToolCall, emit func(AgentE
 		emit(event)
 		started := time.Now()
 
-		output, isError := callTool(ctx, a.Tools, call)
+		var output string
+		var isError bool
+		if a.Confirm != nil && !a.Confirm(ctx, call) {
+			if ctx.Err() != nil {
+				return
+			}
+			output, isError = "Error: the user declined this tool call.", true
+		} else {
+			output, isError = callTool(ctx, a.Tools, call)
+		}
 		a.Session.Append(Message{Role: "tool", Content: output, ToolCallID: call.ID})
 
 		event.Type = ToolExecutionEnd
