@@ -82,8 +82,15 @@ func (s *Session) Compact(summary string, firstKept int) {
 }
 
 func (s *Session) Messages() []Message {
-	var messages []Message
-	var compaction *entry
+	messages, compaction, firstKept := s.allMessages()
+	if compaction == nil {
+		return messages
+	}
+	summary := Message{Role: "user", Content: "[Summary of earlier conversation]\n" + compaction.Summary}
+	return append([]Message{summary}, messages[firstKept:]...)
+}
+
+func (s *Session) allMessages() (messages []Message, compaction *entry, firstKept int) {
 	for i, e := range s.entries {
 		switch e.Type {
 		case "message":
@@ -92,11 +99,10 @@ func (s *Session) Messages() []Message {
 			compaction = &s.entries[i]
 		}
 	}
-	if compaction == nil {
-		return messages
+	if compaction != nil {
+		firstKept = min(max(compaction.FirstKept, 0), len(messages))
 	}
-	summary := Message{Role: "user", Content: "[Summary of earlier conversation]\n" + compaction.Summary}
-	return append([]Message{summary}, messages[compaction.FirstKept:]...)
+	return messages, compaction, firstKept
 }
 
 // History returns every message with each compaction shown in place under the pseudo-role "compaction".

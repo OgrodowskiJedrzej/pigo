@@ -43,7 +43,7 @@ func Run(ctx context.Context, agent *llm.Agent) {
 	m.agent = agent
 	m.ctx = ctx
 	m.input.SetSuggestions(commandSuggestions(agent.ModelIDs()))
-	for _, e := range historyEntries(agent.Messages()) {
+	for _, e := range historyEntries(agent.History()) {
 		m.addEntry(e)
 	}
 	program = tea.NewProgram(m)
@@ -54,7 +54,7 @@ func Run(ctx context.Context, agent *llm.Agent) {
 }
 
 func commandSuggestions(modelIDs []string) []string {
-	suggestions := []string{"/model", "/session"}
+	suggestions := []string{"/model", "/session", "/compact"}
 	for _, id := range modelIDs {
 		suggestions = append(suggestions, "/model "+id)
 	}
@@ -81,6 +81,8 @@ func historyEntries(history []llm.Message) []entry {
 	var entries []entry
 	for _, message := range history {
 		switch message.Role {
+		case "compaction":
+			entries = append(entries, entry{kind: systemEntry, text: "── skompaktowano ──\n" + message.Content})
 		case "user":
 			entries = append(entries, entry{kind: userEntry, text: message.Content})
 		case "assistant":
@@ -147,7 +149,8 @@ type entry struct {
 }
 
 type completionMsg struct {
-	err error
+	err     error
+	compact bool
 }
 
 type confirmMsg struct {
@@ -318,6 +321,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if errors.Is(msg.err, context.Canceled) {
 			m.err = nil
 			m.addEntry(entry{kind: systemEntry, text: "Przerwano"})
+		} else if msg.compact && msg.err != nil {
+			m.err = nil
+			m.addEntry(entry{kind: errorEntry, text: "Error: " + msg.err.Error()})
+		} else if msg.compact {
+			m.reloadView()
+			m.addEntry(entry{kind: systemEntry, text: "Skompaktowano kontekst"})
 		}
 		m.scroll = 0
 
@@ -389,6 +398,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.runSessionCommand(strings.TrimSpace(strings.TrimPrefix(prompt, "/session")))
 				m.resetInput()
 				return m, nil
+			}
+			if prompt == "/compact" || strings.HasPrefix(prompt, "/compact ") {
+				focus := strings.TrimSpace(strings.TrimPrefix(prompt, "/compact"))
+				m.resetInput()
+				m.err = nil
+				m.waiting = true
+				m.activity = "Kompaktowanie…"
+				m.spinnerFrame = 0
+				m.spinnerID++
+				ctx, cancel := context.WithCancel(m.ctx)
+				m.cancel = cancel
+				agent := m.agent
+				return m, tea.Batch(spinnerTick(m.spinnerID), func() tea.Msg {
+					return completionMsg{err: agent.Compact(ctx, focus), compact: true}
+				})
 			}
 			m.addEntry(entry{kind: userEntry, text: prompt})
 			m.resetInput()
@@ -478,7 +502,7 @@ func (m *model) reloadView() {
 	m.entries = nil
 	m.streamingMessage = -1
 	m.err = nil
-	for _, e := range historyEntries(m.agent.Messages()) {
+	for _, e := range historyEntries(m.agent.History()) {
 		m.addEntry(e)
 	}
 	m.scroll = 0

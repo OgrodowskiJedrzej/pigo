@@ -10,6 +10,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -67,7 +68,7 @@ type Agent struct {
 	Session       *Session
 	Confirm       func(ctx context.Context, call ToolCall) bool
 	ContextWindow int
-	tokens        int // context usage reported with the last response, 0 is unknown
+	tokens        atomic.Int64 // context usage reported with the last response, 0 is unknown
 }
 
 func (a *Agent) Prompt(ctx context.Context, text string, emit func(AgentEvent)) error {
@@ -111,7 +112,7 @@ func (a *Agent) reply(ctx context.Context, emit func(AgentEvent)) (calls []ToolC
 		}
 		return nil, err
 	}
-	a.tokens = response.Usage
+	a.tokens.Store(int64(response.Usage))
 	message := response.Message
 
 	// invalid JSON can break the next request
@@ -186,6 +187,10 @@ func (a *Agent) Messages() []Message {
 	return a.Session.Messages()
 }
 
+func (a *Agent) History() []Message {
+	return a.Session.History()
+}
+
 func (a *Agent) Sessions() ([]SessionInfo, error) {
 	return ListSessions(a.Session.dir())
 }
@@ -203,7 +208,7 @@ func (a *Agent) SwitchSession(id string) error {
 	}
 	a.Session.Close()
 	a.Session = s
-	a.tokens = 0
+	a.tokens.Store(0)
 	if params, ok := a.Models[s.Model()]; ok {
 		a.Request.Model = s.Model()
 		a.Request.Params = params
@@ -216,7 +221,7 @@ func (a *Agent) SwitchSession(id string) error {
 func (a *Agent) NewSession() {
 	a.Session.Close()
 	a.Session = NewSession(a.Session.dir(), a.Session.cwd, a.Request.Model)
-	a.tokens = 0
+	a.tokens.Store(0)
 }
 
 func (a *Agent) Close() error {
@@ -224,7 +229,7 @@ func (a *Agent) Close() error {
 }
 
 func (a *Agent) Tokens() int {
-	return a.tokens
+	return int(a.tokens.Load())
 }
 
 // missingToolResults returns synthetic results for tool calls of the last
