@@ -55,6 +55,8 @@ func readStream(body io.Reader, emit func(string)) (Response, error) {
 	message := Message{Role: "assistant"}
 	calls := make(map[int]*ToolCall)
 	finishReason := ""
+	usage := 0
+
 	for {
 		data, err := readSSEData(reader)
 		if err != nil {
@@ -77,9 +79,16 @@ func readStream(body io.Reader, emit func(string)) (Response, error) {
 					} `json:"tool_calls"`
 				} `json:"delta"`
 			} `json:"choices"`
+			Usage *struct {
+				PromptTokens     int `json:"prompt_tokens"`
+				CompletionTokens int `json:"completion_tokens"`
+			} `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk, json.MatchCaseInsensitiveNames(true), jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true)); err != nil {
 			return Response{}, fmt.Errorf("decode model stream: %w", err)
+		}
+		if chunk.Usage != nil {
+			usage = chunk.Usage.PromptTokens + chunk.Usage.CompletionTokens
 		}
 		for _, choice := range chunk.Choices {
 			if choice.Index != 0 {
@@ -110,7 +119,7 @@ func readStream(body io.Reader, emit func(string)) (Response, error) {
 		}
 	}
 	if finishReason == "length" {
-		return Response{Message: message, FinishReason: finishReason}, nil
+		return Response{Message: message, FinishReason: finishReason, Usage: usage}, nil
 	}
 	if finishReason != "stop" && finishReason != "tool_calls" {
 		return Response{}, fmt.Errorf("model stream did not complete: finish_reason=%q", finishReason)
@@ -125,7 +134,7 @@ func readStream(body io.Reader, emit func(string)) (Response, error) {
 		}
 		message.ToolCalls = append(message.ToolCalls, *call)
 	}
-	return Response{Message: message, FinishReason: finishReason}, nil
+	return Response{Message: message, FinishReason: finishReason, Usage: usage}, nil
 }
 
 func readSSEData(reader *bufio.Reader) (string, error) {

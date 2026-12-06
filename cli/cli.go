@@ -538,7 +538,14 @@ func (m model) View() tea.View {
 	}
 
 	input := inputBox.Width(m.width).Render(ansi.Truncate(m.input.View(), max(1, m.width-2), ""))
-	header := ansi.Truncate(dimStyle.Render(" pi-go · "+m.agent.Model()), m.width, "…")
+	header := " pi-go · " + m.agent.Model()
+	if tokens := m.agent.Tokens(); tokens > 0 {
+		header += fmt.Sprintf(" · %.1fk", float64(tokens)/1000)
+		if m.agent.ContextWindow > 0 {
+			header += fmt.Sprintf("/%.0fk", float64(m.agent.ContextWindow)/1000)
+		}
+	}
+	header = ansi.Truncate(dimStyle.Render(header), m.width, "…")
 	v := tea.NewView(header + "\n" + strings.Join(visible, "\n") + "\n" + input + "\n" + status)
 	if !m.waiting {
 		v.Cursor = tea.NewCursor(1+m.input.Cursor().X, page+2)

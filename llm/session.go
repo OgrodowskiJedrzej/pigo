@@ -33,6 +33,9 @@ type entry struct {
 	Version int      `json:"version,omitzero"`  // header
 	Model   string   `json:"model,omitempty"`   // header, model_change
 	Message *Message `json:"message,omitempty"` // message
+
+	Summary   string `json:"summary,omitempty"`  // compaction
+	FirstKept int    `json:"firstKept,omitzero"` // compaction: index of the first kept message among all messages
 }
 
 type SessionInfo struct {
@@ -74,11 +77,37 @@ func (s *Session) ChangeModel(model string) {
 	s.add(entry{Type: "model_change", Model: model})
 }
 
+func (s *Session) Compact(summary string, firstKept int) {
+	s.add(entry{Type: "compaction", Summary: summary, FirstKept: firstKept})
+}
+
 func (s *Session) Messages() []Message {
 	var messages []Message
-	for _, e := range s.entries {
-		if e.Type == "message" {
+	var compaction *entry
+	for i, e := range s.entries {
+		switch e.Type {
+		case "message":
 			messages = append(messages, *e.Message)
+		case "compaction":
+			compaction = &s.entries[i]
+		}
+	}
+	if compaction == nil {
+		return messages
+	}
+	summary := Message{Role: "user", Content: "[Summary of earlier conversation]\n" + compaction.Summary}
+	return append([]Message{summary}, messages[compaction.FirstKept:]...)
+}
+
+// History returns every message with each compaction shown in place under the pseudo-role "compaction".
+func (s *Session) History() []Message {
+	var messages []Message
+	for _, e := range s.entries {
+		switch e.Type {
+		case "message":
+			messages = append(messages, *e.Message)
+		case "compaction":
+			messages = append(messages, Message{Role: "compaction", Content: e.Summary})
 		}
 	}
 	return messages
