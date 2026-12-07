@@ -42,7 +42,7 @@ func Run(ctx context.Context, agent *llm.Agent) {
 	}
 	m.agent = agent
 	m.ctx = ctx
-	m.input.SetSuggestions(commandSuggestions(agent.ModelIDs()))
+	m.input.SetSuggestions(commandSuggestions(agent.ModelIDs(), agent.Skills))
 	for _, e := range historyEntries(agent.History()) {
 		m.addEntry(e)
 	}
@@ -53,10 +53,13 @@ func Run(ctx context.Context, agent *llm.Agent) {
 	}
 }
 
-func commandSuggestions(modelIDs []string) []string {
+func commandSuggestions(modelIDs []string, skills []llm.Skill) []string {
 	suggestions := []string{"/model", "/session", "/compact"}
 	for _, id := range modelIDs {
 		suggestions = append(suggestions, "/model "+id)
+	}
+	for _, skill := range skills {
+		suggestions = append(suggestions, "/skill:"+skill.Name)
 	}
 	return suggestions
 }
@@ -414,6 +417,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return completionMsg{err: agent.Compact(ctx, focus), compact: true}
 				})
 			}
+			text := prompt
+			if rest, ok := strings.CutPrefix(prompt, "/skill:"); ok {
+				var err error
+				if text, err = m.skillMessage(rest); err != nil {
+					m.addEntry(entry{kind: errorEntry, text: "Error: " + err.Error()})
+					m.resetInput()
+					return m, nil
+				}
+			}
 			m.addEntry(entry{kind: userEntry, text: prompt})
 			m.resetInput()
 			m.err = nil
@@ -425,7 +437,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cancel = cancel
 			send := m.send
 			return m, tea.Batch(spinnerTick(m.spinnerID), func() tea.Msg {
-				return completionMsg{err: send(ctx, prompt)}
+				return completionMsg{err: send(ctx, text)}
 			})
 		}
 		var cmd tea.Cmd
@@ -458,6 +470,16 @@ func (m *model) runModelCommand(arg string) {
 		return
 	}
 	m.addEntry(entry{kind: systemEntry, text: "Model: " + id})
+}
+
+func (m *model) skillMessage(arg string) (string, error) {
+	name, args, _ := strings.Cut(arg, " ")
+	for _, skill := range m.agent.Skills {
+		if skill.Name == name {
+			return llm.SkillMessage(skill, strings.TrimSpace(args))
+		}
+	}
+	return "", fmt.Errorf("unknown skill %q", name)
 }
 
 func (m *model) runSessionCommand(arg string) {

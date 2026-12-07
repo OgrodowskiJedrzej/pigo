@@ -68,6 +68,7 @@ type Agent struct {
 	Session       *Session
 	Confirm       func(ctx context.Context, call ToolCall) bool
 	ContextWindow int
+	Skills        []Skill
 	tokens        atomic.Int64 // context usage reported with the last response, 0 is unknown
 }
 
