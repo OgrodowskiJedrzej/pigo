@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/OgrodowskiJedrzej/pigo/cli"
 	"github.com/OgrodowskiJedrzej/pigo/llm"
@@ -57,6 +58,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fail(err)
+	}
+	skills, err := llm.LoadSkills(filepath.Join(home, ".pigo", "skills"))
+	if err != nil {
+		fail(err)
+	}
+
 	toolDefinitions, handlers := tools.All()
 
 	agent := &llm.Agent{
@@ -64,9 +74,10 @@ func main() {
 		Tools:         handlers,
 		Models:        cfg.Models,
 		MaxTurns:      cfg.MaxTurns,
-		Request:       llm.NewRequest(cfg.Model, cfg.Models[cfg.Model], toolDefinitions, llm.SystemPrompt(cwd)),
+		Request:       llm.NewRequest(cfg.Model, cfg.Models[cfg.Model], toolDefinitions, llm.SystemPrompt(cwd, skills)),
 		Session:       llm.NewSession(dir, cwd, cfg.Model),
 		ContextWindow: cfg.ContextWindow,
+		Skills:        skills,
 	}
 	defer agent.Close()
 

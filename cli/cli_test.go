@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +22,7 @@ func testModel(t *testing.T) model {
 	t.Cleanup(func() { agent.Session.Close() })
 	m := initialModel(nil)
 	m.agent = agent
-	m.input.SetSuggestions(commandSuggestions(agent.ModelIDs()))
+	m.input.SetSuggestions(commandSuggestions(agent.ModelIDs(), agent.Skills))
 	return m
 }
 
@@ -113,5 +116,47 @@ func TestScrollKeysDoNotEditInput(t *testing.T) {
 	m = press(m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}, tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl})
 	if got := m.input.Value(); got != "hello" {
 		t.Errorf("value = %q, want hello", got)
+	}
+}
+
+func TestSkillCommandShowsTypedTextAndSendsSkill(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	if err := os.WriteFile(path, []byte("---\nname: demo\ndescription: d\n---\nDemo body\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := testModel(t)
+	m.agent.Skills = []llm.Skill{{Name: "demo", Description: "d", Path: path}}
+	var sent string
+	m.send = func(ctx context.Context, text string) error {
+		sent = text
+		return nil
+	}
+	m.ctx = context.Background()
+
+	next, cmd := typeText(m, "/skill:demo fix the bug").Update(enter)
+	m = next.(model)
+	if len(m.entries) != 1 || m.entries[0].kind != userEntry || m.entries[0].text != "/skill:demo fix the bug" {
+		t.Fatalf("entries = %+v", m.entries)
+	}
+	if !m.waiting {
+		t.Error("not waiting after skill prompt")
+	}
+	cmds := cmd().(tea.BatchMsg)
+	cmds[len(cmds)-1]()
+	if !strings.Contains(sent, "Demo body") || !strings.Contains(sent, "fix the bug") {
+		t.Errorf("sent = %q", sent)
+	}
+}
+
+func TestUnknownSkillShowsError(t *testing.T) {
+	m := press(typeText(testModel(t), "/skill:nope args"), enter)
+	if m.waiting {
+		t.Error("waiting after unknown skill")
+	}
+	if len(m.entries) != 1 || m.entries[0].kind != errorEntry || !strings.Contains(m.entries[0].text, `unknown skill "nope"`) {
+		t.Errorf("entries = %+v", m.entries)
+	}
+	if got := m.input.Value(); got != "" {
+		t.Errorf("input not reset: %q", got)
 	}
 }
