@@ -12,5 +12,6 @@
                 "enable_thinking": true
             }
         }
-    }
+    },
+    "contextWindow": 40960
 }

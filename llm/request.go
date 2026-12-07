@@ -2,6 +2,8 @@ package llm
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 )
@@ -34,7 +36,11 @@ Grounding:
 - For greetings and general questions, answer directly without tools.`
 
 func SystemPrompt(cwd string) string {
-	return fmt.Sprintf(systemPrompt, runtime.GOARCH, cwd, time.Now().Format("2006-01-02"))
+	prompt := fmt.Sprintf(systemPrompt, runtime.GOARCH, cwd, time.Now().Format("2006-01-02"))
+	if data, err := os.ReadFile(filepath.Join(cwd, "AGENTS.md")); err == nil {
+		prompt += "\n\nProject instructions (AGENTS.md):\n" + string(data)
+	}
+	return prompt
 }
 
 func NewRequest(model string, params map[string]any, tools []Tool, system string) Request {
@@ -46,9 +52,10 @@ func NewRequest(model string, params map[string]any, tools []Tool, system string
 				Content: system,
 			},
 		},
-		Tools:  tools,
-		Stream: true,
-		Params: params,
+		Tools:         tools,
+		Stream:        true,
+		Params:        params,
+		StreamOptions: map[string]any{"include_usage": true},
 	}
 
 	return request

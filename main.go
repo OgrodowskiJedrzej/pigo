@@ -60,12 +60,13 @@ func main() {
 	toolDefinitions, handlers := tools.All()
 
 	agent := &llm.Agent{
-		Client:   client,
-		Tools:    handlers,
-		Models:   cfg.Models,
-		MaxTurns: cfg.MaxTurns,
-		Request:  llm.NewRequest(cfg.Model, cfg.Models[cfg.Model], toolDefinitions, llm.SystemPrompt(cwd)),
-		Session:  llm.NewSession(dir, cwd, cfg.Model),
+		Client:        client,
+		Tools:         handlers,
+		Models:        cfg.Models,
+		MaxTurns:      cfg.MaxTurns,
+		Request:       llm.NewRequest(cfg.Model, cfg.Models[cfg.Model], toolDefinitions, llm.SystemPrompt(cwd)),
+		Session:       llm.NewSession(dir, cwd, cfg.Model),
+		ContextWindow: cfg.ContextWindow,
 	}
 	defer agent.Close()
 
