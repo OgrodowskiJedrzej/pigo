@@ -10,11 +10,12 @@ import (
 )
 
 type Config struct {
-	URL           string                    `json:"url"`
-	Model         string                    `json:"model"`
-	MaxTurns      int                       `json:"maxTurns"`
-	Models        map[string]map[string]any `json:"models"`
-	ContextWindow int                       `json:"contextWindow"`
+	URL                  string                    `json:"url"`
+	Model                string                    `json:"model"`
+	MaxTurns             int                       `json:"maxTurns"`
+	Models               map[string]map[string]any `json:"models"`
+	ContextWindow        int                       `json:"contextWindow"`
+	AutoCompactThreshold float64                   `json:"autoCompactThreshold"`
 }
 
 func configPath(flagValue, cwd string) (string, error) {
@@ -55,6 +56,9 @@ func loadConfig(path string) (Config, error) {
 	}
 	if _, ok := cfg.Models[cfg.Model]; !ok {
 		return cfg, fmt.Errorf("model %q not found in models", cfg.Model)
+	}
+	if cfg.AutoCompactThreshold < 0 || cfg.AutoCompactThreshold >= 1 {
+		return cfg, fmt.Errorf("autoCompactThreshold must be in [0, 1), got %v", cfg.AutoCompactThreshold)
 	}
 	return cfg, nil
 }

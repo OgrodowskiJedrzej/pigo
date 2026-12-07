@@ -13,5 +13,6 @@
             }
         }
     },
-    "contextWindow": 40960
+    "contextWindow": 40960,
+    "autoCompactThreshold": 0.8
 }

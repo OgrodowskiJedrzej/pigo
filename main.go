@@ -70,14 +70,15 @@ func main() {
 	toolDefinitions, handlers := tools.All()
 
 	agent := &llm.Agent{
-		Client:        client,
-		Tools:         handlers,
-		Models:        cfg.Models,
-		MaxTurns:      cfg.MaxTurns,
-		Request:       llm.NewRequest(cfg.Model, cfg.Models[cfg.Model], toolDefinitions, llm.SystemPrompt(cwd, skills)),
-		Session:       llm.NewSession(dir, cwd, cfg.Model),
-		ContextWindow: cfg.ContextWindow,
-		Skills:        skills,
+		Client:               client,
+		Tools:                handlers,
+		Models:               cfg.Models,
+		MaxTurns:             cfg.MaxTurns,
+		Request:              llm.NewRequest(cfg.Model, cfg.Models[cfg.Model], toolDefinitions, llm.SystemPrompt(cwd, skills)),
+		Session:              llm.NewSession(dir, cwd, cfg.Model),
+		ContextWindow:        cfg.ContextWindow,
+		Skills:               skills,
+		AutoCompactThreshold: cfg.AutoCompactThreshold,
 	}
 	defer agent.Close()
 
