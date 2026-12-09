@@ -11,14 +11,14 @@ import (
 	"github.com/OgrodowskiJedrzej/pigo/llm"
 )
 
-const readFileByteLimit = 32 * 1024
+const readFileByteLimit = 12 * 1024
 
 func ReadFileDefinition() llm.Tool {
 	return llm.Tool{
 		Type: "function",
 		Function: llm.Function{
 			Name:        "read_file",
-			Description: "Read a text file at an absolute path or a path relative to the working directory. Returns at most limit lines (default 400) and up to 32 KiB; use offset to continue reading.",
+			Description: "Read a text file at an absolute path or a path relative to the working directory. Returns at most limit lines (default 400) and up to 12 KiB; use offset to continue reading.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -99,7 +99,7 @@ func ReadFile(ctx context.Context, arguments jsontext.Value) (string, error) {
 	}
 	footer := fmt.Sprintf("[lines %d-%d of %d", start+1, end, len(lines))
 	if truncated {
-		footer += "; line truncated at 32 KiB"
+		footer += "; line truncated at 12 KiB"
 	}
 	if end < len(lines) {
 		footer += "; use offset to read more"

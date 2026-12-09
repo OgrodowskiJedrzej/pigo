@@ -305,6 +305,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.activity = "Thinking…"
+		case llm.CompactionStart:
+			m.activity = "Kompaktowanie…"
+		case llm.CompactionEnd:
+			if msg.IsError {
+				m.addEntry(entry{kind: errorEntry, text: "Error: " + msg.Output})
+			} else {
+				m.addEntry(entry{kind: systemEntry, text: "Skompaktowano kontekst"})
+			}
+			m.activity = "Thinking…"
 		}
 
 	case confirmMsg:

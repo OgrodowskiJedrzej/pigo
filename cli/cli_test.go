@@ -160,3 +160,28 @@ func TestUnknownSkillShowsError(t *testing.T) {
 		t.Errorf("input not reset: %q", got)
 	}
 }
+
+func TestCompactionEndEvent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		event llm.AgentEvent
+		kind  entryKind
+		text  string
+	}{
+		"success": {llm.AgentEvent{Type: llm.CompactionEnd}, systemEntry, "Skompaktowano kontekst"},
+		"error":   {llm.AgentEvent{Type: llm.CompactionEnd, IsError: true, Output: "boom"}, errorEntry, "boom"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := testModel(t)
+			m.waiting = true
+			next, _ := m.Update(tc.event)
+			m = next.(model)
+			last := m.entries[len(m.entries)-1]
+			if last.kind != tc.kind || !strings.Contains(last.text, tc.text) {
+				t.Errorf("last entry = %+v", last)
+			}
+			if !m.waiting {
+				t.Error("waiting changed")
+			}
+		})
+	}
+}

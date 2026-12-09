@@ -34,6 +34,8 @@ const (
 	TextDelta          EventType = "text_delta"
 	ToolExecutionStart EventType = "tool_execution_start"
 	ToolExecutionEnd   EventType = "tool_execution_end"
+	CompactionStart    EventType = "compaction_start"
+	CompactionEnd      EventType = "compaction_end"
 )
 
 func validArguments(arguments string) bool {
@@ -60,16 +62,21 @@ func callTool(ctx context.Context, handlers map[string]ToolHandler, call ToolCal
 }
 
 type Agent struct {
-	Client        *Client
-	Tools         map[string]ToolHandler
-	Models        map[string]map[string]any
-	MaxTurns      int
-	Request       Request // Messages[0] is the system prompt
-	Session       *Session
-	Confirm       func(ctx context.Context, call ToolCall) bool
-	ContextWindow int
-	Skills        []Skill
-	tokens        atomic.Int64 // context usage reported with the last response, 0 is unknown
+	Client               *Client
+	Tools                map[string]ToolHandler
+	Models               map[string]map[string]any
+	MaxTurns             int
+	Request              Request // Messages[0] is the system prompt
+	Session              *Session
+	Confirm              func(ctx context.Context, call ToolCall) bool
+	ContextWindow        int
+	Skills               []Skill
+	AutoCompactThreshold float64
+	tokens               atomic.Int64 // context usage reported with the last response, 0 is unknown
+}
+
+func (a *Agent) needsCompaction() bool {
+	return a.AutoCompactThreshold > 0 && a.ContextWindow > 0 && float64(a.Tokens()) > a.AutoCompactThreshold*float64(a.ContextWindow)
 }
 
 func (a *Agent) Prompt(ctx context.Context, text string, emit func(AgentEvent)) error {
@@ -77,6 +84,18 @@ func (a *Agent) Prompt(ctx context.Context, text string, emit func(AgentEvent)) 
 		a.Session.Append(m)
 	}
 	a.Session.Append(Message{Role: "user", Content: text})
+
+	if a.needsCompaction() {
+		emit(AgentEvent{Type: CompactionStart})
+		end := AgentEvent{Type: CompactionEnd}
+		if err := a.Compact(ctx, ""); err != nil {
+			end.IsError, end.Output = true, err.Error()
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		emit(end)
+	}
 
 	return errors.Join(a.run(ctx, emit), a.Session.err)
 }
