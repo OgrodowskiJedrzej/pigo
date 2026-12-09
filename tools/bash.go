@@ -21,7 +21,7 @@ func BashDefinition() llm.Tool {
 		Type: "function",
 		Function: llm.Function{
 			Name:        "bash",
-			Description: "Execute a Bash command in the working directory. Returns combined stdout/stderr and exit status. Output keeps the last 16 KiB. Commands are non-interactive; background jobs are not supported.",
+			Description: "Execute a Bash command in the working directory. Returns combined stdout/stderr and exit status. Output keeps the last 6 KiB. Commands are non-interactive; background jobs are not supported.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
